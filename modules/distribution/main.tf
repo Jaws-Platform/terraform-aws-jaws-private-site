@@ -53,6 +53,9 @@ locals {
     }
   ]...)
 
+  # CloudFront's limit on a distribution's and a policy's comment.
+  comment_max_length = 128
+
   tags = {
     Component = local.component
   }
@@ -141,7 +144,7 @@ resource "aws_cloudfront_origin_access_control" "mirror" {
 # whatever the origin says.
 resource "aws_cloudfront_response_headers_policy" "private" {
   name    = "${var.bucket_name}-private"
-  comment = "Private site ${var.domain_name}: security headers, no browser caching, no indexing"
+  comment = substr("Security headers, no browser caching, no indexing: ${var.domain_name}", 0, local.comment_max_length)
 
   security_headers_config {
     content_type_options {
@@ -194,7 +197,7 @@ resource "aws_cloudfront_origin_request_policy" "listing" {
   count = length(var.mirrors) > 0 ? 1 : 0
 
   name    = "${var.bucket_name}-listing"
-  comment = "Folder listings for ${var.domain_name}: ListObjectsV2's query strings only"
+  comment = substr("ListObjectsV2's query strings only, for folder listings: ${var.domain_name}", 0, local.comment_max_length)
 
   headers_config {
     header_behavior = "none"
@@ -215,14 +218,17 @@ resource "aws_cloudfront_origin_request_policy" "listing" {
 
 # --- CloudFront ------------------------------------------------------------
 
+# No default root object: the edge function rewrites `/` to `/index.html` on
+# the site's paths, and it rewrites a folder listing to the mirror bucket's
+# root, `/`. A root object applied after that rewrite would turn every listing
+# into a GetObject of index.html.
 resource "aws_cloudfront_distribution" "this" {
-  enabled             = true
-  comment             = var.domain_name
-  aliases             = [var.domain_name]
-  default_root_object = "index.html"
-  is_ipv6_enabled     = true
-  http_version        = "http2and3"
-  price_class         = "PriceClass_100"
+  enabled         = true
+  comment         = substr(var.domain_name, 0, local.comment_max_length)
+  aliases         = [var.domain_name]
+  is_ipv6_enabled = true
+  http_version    = "http2and3"
+  price_class     = "PriceClass_100"
 
   origin {
     origin_id                = local.site_origin_id
@@ -263,7 +269,8 @@ resource "aws_cloudfront_distribution" "this" {
   }
 
   # One behavior per granted folder, sorted by pattern so the plan is stable.
-  # Nothing is cached, so a replaced document is never served stale.
+  # Nothing is cached, errors included (below), so a replaced or just-uploaded
+  # document and a folder listing are never served stale.
   dynamic "ordered_cache_behavior" {
     for_each = [for pattern in sort(keys(local.mirror_behaviors)) : {
       path_pattern = pattern
@@ -291,19 +298,22 @@ resource "aws_cloudfront_distribution" "this" {
   }
 
   # S3 answers 403 (not 404) for a missing key when the reader may not list
-  # where it would be, so both map to the site's 404 page.
+  # where it would be, so both map to the site's 404 page. Errors are never
+  # cached: a just-uploaded document must not stay a 404, and every folder
+  # listing reaches the origin as `/`, so one listing's cached error would be
+  # served for another.
   custom_error_response {
     error_code            = 403
     response_code         = 404
     response_page_path    = "/404.html"
-    error_caching_min_ttl = 60
+    error_caching_min_ttl = 0
   }
 
   custom_error_response {
     error_code            = 404
     response_code         = 404
     response_page_path    = "/404.html"
-    error_caching_min_ttl = 60
+    error_caching_min_ttl = 0
   }
 
   restrictions {

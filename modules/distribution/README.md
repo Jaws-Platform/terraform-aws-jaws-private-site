@@ -26,9 +26,11 @@ mirrors, can be served beside it, a granted folder at a time, under
   - runs `viewer_request_lambda_arn` on viewer request on every behavior
   - redirects HTTP to HTTPS, requires `TLSv1.2_2021`, enables HTTP/2, HTTP/3
     and IPv6, on `PriceClass_100`
-  - serves `index.html` at the root, and `/404.html` with status 404 for a
-    missing object. S3 answers 403 for a missing key when the reader can't
-    list where it would be, so 403 and 404 both map to it.
+  - has no default root object: the edge function serves `/index.html` for
+    `/` (see below)
+  - serves `/404.html` with status 404 for a missing object. S3 answers 403
+    for a missing key when the reader can't list where it would be, so 403
+    and 404 both map to it. Errors are never cached.
 - Route 53 `A` and `AAAA` alias records for `domain_name`.
 
 Everything runs in `us-east-1`; the module has a precondition that fails the
@@ -45,8 +47,14 @@ its paths to anyone.
 
 There is no CloudFront Function. A cache behavior can't have both a CloudFront
 Function and a Lambda@Edge function on viewer request, so the sign-in function
-also does the index rewrite that a public site's CloudFront Function does:
+also does the index rewrite that a public site's CloudFront Function does, on
+the site's own paths only, never on a mirror's: `/` becomes `/index.html`, and
 `/dir/` and `/dir` become `/dir/index.html`.
+
+So the distribution has no default root object. The function rewrites a folder
+listing to the mirror bucket's root, `/` (see Listing a folder, below), and a
+default root object applied after that rewrite would turn every listing into a
+`GetObject` of `index.html`.
 
 `viewer_request_lambda_arn` must be a published version in `us-east-1`, as
 CloudFront requires. An unqualified ARN and `$LATEST` are refused.
@@ -72,8 +80,10 @@ origin has no origin path, so what is left after the prefix is the object's
 key in the mirror's bucket. The `mirror_path_prefixes` output maps each key to
 its prefix, for the function's configuration.
 
-Mirror behaviors don't cache at all, so a replaced document is never served
-stale.
+Nothing on a mirror behavior is cached, errors included: a replaced document is
+never served stale, a just-uploaded one never stays a 404, and since every
+folder listing reaches the origin as `/`, no listing is ever answered with
+another's cached error.
 
 CloudFront allows 25 cache behaviors per distribution by default: one is the
 site's, which leaves 24 for mirror folders, across every mirror. A plan with

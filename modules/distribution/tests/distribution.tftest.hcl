@@ -152,9 +152,12 @@ run "distribution_settings" {
     error_message = "the distribution must enable HTTP/2, HTTP/3 and IPv6, on PriceClass_100"
   }
 
+  # The edge function serves /index.html for /. A root object applied after
+  # its rewrite would turn a folder listing (rewritten to the mirror's /) into
+  # a GetObject of index.html.
   assert {
-    condition     = aws_cloudfront_distribution.this.default_root_object == "index.html"
-    error_message = "index.html must be the default root object"
+    condition     = aws_cloudfront_distribution.this.default_root_object == null || aws_cloudfront_distribution.this.default_root_object == ""
+    error_message = "the distribution must have no default root object: it would break folder listings"
   }
 
   assert {
@@ -163,6 +166,23 @@ run "distribution_settings" {
       e.response_page_path == "/404.html" && e.response_code == 404
     ]) && toset([for e in aws_cloudfront_distribution.this.custom_error_response : e.error_code]) == toset([403, 404])
     error_message = "403 and 404 must both serve /404.html with status 404"
+  }
+
+  assert {
+    condition = length(aws_cloudfront_distribution.this.custom_error_response) == 2 && alltrue([
+      for e in aws_cloudfront_distribution.this.custom_error_response : e.error_caching_min_ttl == 0
+    ])
+    error_message = "errors must never be cached: a just-uploaded document would stay a 404, and listings share the path / at the origin"
+  }
+
+  assert {
+    condition     = alltrue([for o in aws_cloudfront_distribution.this.origin : length(o.custom_origin_config) == 0])
+    error_message = "every origin must be an S3 origin read through its OAC, with no custom_origin_config"
+  }
+
+  assert {
+    condition     = one(aws_cloudfront_distribution.this.default_cache_behavior).origin_request_policy_id == null || one(aws_cloudfront_distribution.this.default_cache_behavior).origin_request_policy_id == ""
+    error_message = "the default behavior must have no origin request policy: only mirror behaviors forward the listing query strings"
   }
 
   assert {
@@ -449,6 +469,30 @@ run "listing_policy" {
       && one(aws_cloudfront_origin_request_policy.listing[0].cookies_config).cookie_behavior == "none"
     )
     error_message = "the listing policy must forward no headers and no cookies"
+  }
+}
+
+run "comments_fit_cloudfronts_limit" {
+  command = plan
+
+  # A 203-character domain_name: every comment that names the domain must
+  # still fit CloudFront's 128 characters.
+  variables {
+    domain_name = "${format("%063d", 0)}.${format("%063d", 1)}.${format("%063d", 2)}.example.com"
+  }
+
+  assert {
+    condition     = length(var.domain_name) > 128
+    error_message = "the fixture's domain_name must be longer than 128 characters, or this run checks nothing"
+  }
+
+  assert {
+    condition = (
+      length(aws_cloudfront_distribution.this.comment) <= 128
+      && length(aws_cloudfront_response_headers_policy.private.comment) <= 128
+      && length(aws_cloudfront_origin_request_policy.listing[0].comment) <= 128
+    )
+    error_message = "the distribution's and the policies' comments must fit CloudFront's 128 characters"
   }
 }
 
