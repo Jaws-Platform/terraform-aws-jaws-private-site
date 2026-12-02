@@ -173,9 +173,11 @@ The distribution has no custom error page, and the site's `/404.html`, if it
 has one, is not used. CloudFront fetches a custom error page without running
 the viewer-request function, so the page would be served without a sign-in. A
 missing object returns S3's own error: `403 AccessDenied` from the site's
-bucket, which the distribution may not list, and `404 NoSuchKey` on a mirror's
-path, whose bucket lets the distribution list the granted folders. A site that
-wants a friendly not-found page renders it in its own pages, client-side.
+bucket, which the distribution may not list, and on a mirror's path
+`403 AccessDenied` or `404 NoSuchKey`, depending on whether S3 counts the
+folder-scoped list grant. Either way it is never a page and never content. A
+site that wants a friendly not-found page renders it in its own pages,
+client-side.
 
 The paths `/files/<key>/<folder>…` of the granted folders belong to the
 mirrors. Keep the site's own files out of them.
