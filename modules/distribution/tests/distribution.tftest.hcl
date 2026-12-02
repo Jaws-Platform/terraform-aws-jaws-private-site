@@ -291,6 +291,11 @@ run "mirror_behaviors" {
     error_message = "there must be one behavior per granted folder, sorted by pattern"
   }
 
+  assert {
+    condition     = output.mirror_path_patterns == tolist([for b in aws_cloudfront_distribution.this.ordered_cache_behavior : b.path_pattern])
+    error_message = "mirror_path_patterns must be the mirror behaviors' path patterns, in their order"
+  }
+
   # 4135ea2d-... is Managed-CachingDisabled's ID, from the CloudFront
   # Developer Guide.
   assert {
@@ -394,6 +399,14 @@ run "each_mirror_routes_to_its_own_bucket" {
       "/files/paperwork/documents/formation/*",
     ]
     error_message = "each mirror must have its own behavior for the folder, under its own prefix, sorted by pattern"
+  }
+
+  assert {
+    condition = output.mirror_path_patterns == tolist([
+      "/files/archive/documents/formation/*",
+      "/files/paperwork/documents/formation/*",
+    ])
+    error_message = "mirror_path_patterns must list every mirror's patterns, sorted"
   }
 
   assert {
@@ -573,6 +586,11 @@ run "no_mirrors" {
   assert {
     condition     = length(output.mirror_path_prefixes) == 0
     error_message = "without mirrors mirror_path_prefixes must be empty"
+  }
+
+  assert {
+    condition     = length(output.mirror_path_patterns) == 0
+    error_message = "without mirrors mirror_path_patterns must be empty"
   }
 }
 

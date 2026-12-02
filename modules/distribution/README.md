@@ -96,7 +96,9 @@ a wildcard (`*`, `?`). Two folders of one mirror may not overlap.
 **The edge function must strip `/files/<key>/` from a mirror's paths.** The
 origin has no origin path, so what is left after the prefix is the object's
 key in the mirror's bucket. The `mirror_path_prefixes` output maps each key to
-its prefix, for the function's configuration.
+its prefix, for the function's configuration, and `mirror_path_patterns` lists
+the behaviors' patterns, sorted, so a configuration can check that the
+function's folders and the mirrors' grants match them.
 
 Nothing on a mirror behavior is cached, errors included: the managed
 `CachingDisabled` policy caches no error status code. A replaced document is
@@ -241,6 +243,7 @@ No modules.
 | ---- | ----------- |
 | distribution\_arn | CloudFront distribution ARN: the `AWS:SourceArn` that the site's and each mirror's bucket policy name as their reader. |
 | distribution\_id | CloudFront distribution ID (use for `aws cloudfront create-invalidation`). |
+| mirror\_path\_patterns | The path pattern of every mirror behavior, `/files/<key>/<folder>*`, sorted as the behaviors are: the paths routed to a mirror. The sign-in function's folders and each mirror's grants must give the same list. |
 | mirror\_path\_prefixes | Each mirror's key mapped to the path prefix it is served under, `/files/<key>/`. The edge function strips it from a mirror's requests, so its configuration uses the same map. |
 | url | Public URL of the site (`https://<domain_name>`). |
 <!-- END_TF_DOCS -->
