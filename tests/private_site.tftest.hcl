@@ -4,10 +4,9 @@
 # resources, only its outputs, so the wiring is read from the outputs that
 # show what each module was given:
 #   - site-bucket's `policy`: the bucket's readers, writers and admins;
-#   - distribution's `mirror_path_patterns`: the paths it routes to mirrors;
+#   - distribution's `mirror_path_patterns`: the paths it routes to mirrors,
+#     and its `viewer_request_lambda_arn`: the function every behavior runs;
 #   - sign-in-function's `config`: the pool, the site, the group, the folders.
-# The one link with no such output is the distribution's Lambda ARN, checked
-# through the root local the module block passes.
 #
 # The mocks are the nested modules' resources, reached through the root's
 # mock_provider defaults: one bucket, one distribution, one function.
@@ -177,11 +176,11 @@ run "composes_one_site" {
     error_message = "the write fence on prod/ must spare exactly writer_principal_arns and the admins"
   }
 
-  # The distribution has no output for the function it runs; this is the
-  # value its module block is given.
+  # A wrong viewer function would let requests past another site's sign-in,
+  # or none at all.
   assert {
-    condition     = local.viewer_request_lambda_arn == module.sign_in_function.qualified_arn && module.sign_in_function.qualified_arn == "arn:aws:lambda:us-east-1:123456789012:function:acme-internal-sign-in:1"
-    error_message = "the distribution must run the function's published version on viewer request"
+    condition     = module.distribution.viewer_request_lambda_arn == module.sign_in_function.qualified_arn && module.sign_in_function.qualified_arn == "arn:aws:lambda:us-east-1:123456789012:function:acme-internal-sign-in:1"
+    error_message = "every behavior must run this site's sign-in function, its published version"
   }
 
   assert {

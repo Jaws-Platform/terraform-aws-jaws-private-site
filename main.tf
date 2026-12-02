@@ -9,12 +9,6 @@
 # folders the function serves from a mirror are always the folders the
 # distribution routes to it.
 
-locals {
-  # The distribution has no output for the function it runs, so the tests
-  # check the wiring through this value.
-  viewer_request_lambda_arn = module.sign_in_function.qualified_arn
-}
-
 module "site_bucket" {
   source = "./modules/site-bucket"
 
@@ -50,6 +44,6 @@ module "distribution" {
   bucket_regional_domain_name = module.site_bucket.regional_domain_name
   domain_name                 = var.domain_name
   zone_id                     = var.zone_id
-  viewer_request_lambda_arn   = local.viewer_request_lambda_arn
+  viewer_request_lambda_arn   = module.sign_in_function.qualified_arn
   mirrors                     = var.mirrors
 }
