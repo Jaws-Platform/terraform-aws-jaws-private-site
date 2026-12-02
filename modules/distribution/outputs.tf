@@ -1,0 +1,19 @@
+output "distribution_id" {
+  description = "CloudFront distribution ID (use for `aws cloudfront create-invalidation`)."
+  value       = aws_cloudfront_distribution.this.id
+}
+
+output "distribution_arn" {
+  description = "CloudFront distribution ARN: the `AWS:SourceArn` that the site's and each mirror's bucket policy name as their reader."
+  value       = aws_cloudfront_distribution.this.arn
+}
+
+output "url" {
+  description = "Public URL of the site (`https://<domain_name>`)."
+  value       = "https://${var.domain_name}"
+}
+
+output "mirror_path_prefixes" {
+  description = "Each mirror's key mapped to the path prefix it is served under, `/files/<key>/`. The edge function strips it from a mirror's requests, so its configuration uses the same map."
+  value       = local.mirror_path_prefixes
+}
