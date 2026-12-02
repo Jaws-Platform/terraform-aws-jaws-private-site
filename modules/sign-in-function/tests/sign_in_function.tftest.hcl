@@ -234,8 +234,8 @@ run "function_settings" {
   }
 
   assert {
-    condition     = aws_lambda_function.this.runtime == "nodejs22.x" && aws_lambda_function.this.handler == "index.handler"
-    error_message = "the function must run index.handler on nodejs22.x"
+    condition     = aws_lambda_function.this.runtime == "nodejs24.x" && aws_lambda_function.this.handler == "index.handler"
+    error_message = "the function must run index.handler on nodejs24.x"
   }
 
   assert {
@@ -409,6 +409,20 @@ run "rejects_a_wildcard_folder" {
   expect_failures = [var.mirrors]
 }
 
+# Only letters, digits, `.`, `_` and `-`, as distribution allows: other
+# punctuation is refused even where CloudFront wouldn't read it as a wildcard.
+run "rejects_a_folder_with_other_punctuation" {
+  command = plan
+
+  variables {
+    mirrors = {
+      paperwork = ["docs+x/"]
+    }
+  }
+
+  expect_failures = [var.mirrors]
+}
+
 run "rejects_overlapping_folders" {
   command = plan
 
@@ -477,12 +491,31 @@ run "rejects_a_bad_name" {
   expect_failures = [var.name]
 }
 
+run "accepts_a_64_character_name" {
+  command = plan
+
+  variables {
+    # 64 characters: the longest a Lambda function or IAM role name may be.
+    name = "acme-internal-sign-in-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
+
+  assert {
+    condition     = length(aws_lambda_function.this.function_name) == 64 && aws_iam_role.this.name == aws_lambda_function.this.function_name
+    error_message = "a 64-character name must name the function and the role"
+  }
+}
+
 run "rejects_a_long_name" {
   command = plan
 
   variables {
     # 65 characters: one more than a Lambda function or IAM role name may have.
-    name = "acme-internal-sign-in-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    name = "acme-internal-sign-in-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
+
+  assert {
+    condition     = length(var.name) == 65
+    error_message = "this run must test a 65-character name"
   }
 
   expect_failures = [var.name]
@@ -549,6 +582,31 @@ run "rejects_an_out_of_range_refresh_token" {
   }
 
   expect_failures = [var.refresh_token_hours]
+}
+
+run "accepts_an_id_token_as_long_as_the_refresh_token" {
+  command = plan
+
+  variables {
+    id_token_minutes    = 60
+    refresh_token_hours = 1
+  }
+
+  assert {
+    condition     = aws_cognito_user_pool_client.this.id_token_validity == 60 && aws_cognito_user_pool_client.this.refresh_token_validity == 1
+    error_message = "an ID token may last exactly as long as the refresh token"
+  }
+}
+
+run "rejects_an_id_token_that_outlives_the_refresh_token" {
+  command = plan
+
+  variables {
+    id_token_minutes    = 61
+    refresh_token_hours = 1
+  }
+
+  expect_failures = [var.id_token_minutes]
 }
 
 run "refuses_other_regions" {

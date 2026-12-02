@@ -76,19 +76,21 @@ variable "mirrors" {
     error_message = "Each mirror must grant at least one folder; leave out a mirror that grants none."
   }
 
-  # The same rule as distribution's: the function strips /files/<key> from any
-  # path under a folder, so a root or empty folder would widen what it routes
-  # to the mirror, and a `.` or `..` segment would escape the folder.
+  # The same rule as distribution's, which routes these folders: segments of
+  # ASCII letters, digits, `.`, `_` and `-` only. The function strips
+  # /files/<key> from any path under a folder, so a root or empty folder would
+  # widen what it sends to the mirror, and a `.` or `..` segment would escape
+  # the folder.
   validation {
     condition = alltrue(flatten([
       for folders in values(var.mirrors) : [
         for folder in folders :
-        can(regex("^([A-Za-z0-9._~@:+$-]+/)+$", folder))
+        can(regex("^([A-Za-z0-9._-]+/)+$", folder))
         && !contains(split("/", folder), "..")
         && !contains(split("/", folder), ".")
       ]
     ]))
-    error_message = "Each folder must be a key prefix ending in `/`, for example `documents/formation/`: not the bucket's root, no leading `/`, no empty, `.` or `..` segment, and only letters, digits and `._~@:+$-` (no `*` or `?`, which CloudFront treats as wildcards)."
+    error_message = "Each folder must be a key prefix ending in `/`, for example `documents/formation/`: not the bucket's root, no leading `/`, no empty, `.` or `..` segment, and only ASCII letters, digits, `.`, `_` and `-` in each segment (so no `*` or `?`, which CloudFront treats as wildcards, and no spaces or other punctuation)."
   }
 
   validation {
@@ -104,7 +106,7 @@ variable "mirrors" {
 }
 
 variable "id_token_minutes" {
-  description = "How long an ID token (and an access token) lasts, in minutes: 5 to 1440, as Cognito allows. The function verifies the ID token offline, so a user removed from the pool or the group keeps access until theirs expires."
+  description = "How long an ID token (and an access token) lasts, in minutes: 5 to 1440, as Cognito allows, and no longer than the refresh token (`refresh_token_hours` × 60). The function verifies the ID token offline, so a user removed from the pool or the group keeps access until theirs expires."
   type        = number
   default     = 60
   nullable    = false
@@ -112,6 +114,13 @@ variable "id_token_minutes" {
   validation {
     condition     = floor(var.id_token_minutes) == var.id_token_minutes && var.id_token_minutes >= 5 && var.id_token_minutes <= 1440
     error_message = "id_token_minutes must be a whole number of minutes from 5 to 1440 (Cognito's range for ID tokens)."
+  }
+
+  # Cognito's console refuses ID and access tokens that outlive the refresh
+  # token; checking here fails the plan rather than the apply.
+  validation {
+    condition     = var.id_token_minutes <= var.refresh_token_hours * 60
+    error_message = "id_token_minutes must be at most refresh_token_hours × 60: the ID and access tokens can't outlive the refresh token. Shorten id_token_minutes or lengthen refresh_token_hours."
   }
 }
 

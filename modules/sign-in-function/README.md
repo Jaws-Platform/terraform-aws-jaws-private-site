@@ -24,7 +24,7 @@ function's code is in
     refresh token rotation;
   - user existence errors suppressed and token revocation on;
   - read access to `email`, `email_verified` and `name`, and write access to
-    `name` only (see [The client's attributes](#the-clients-attributes)).
+    `name` only (see [The client's attributes](https://github.com/Jaws-Platform/terraform-aws-jaws-private-site/tree/main/modules/sign-in-function#the-clients-attributes)).
 - Cognito's default managed login branding for the client. A client created
   through the API has no managed login pages until a style is applied.
 - An IAM role, `name`, that `lambda.amazonaws.com` and
@@ -32,7 +32,7 @@ function's code is in
   the function's own logs, and nothing else.
 - The package: a zip of the function's modules (`function/*.mjs` without the
   tests) and a rendered `config.json`.
-- The Lambda function, `name`: `index.handler` on `nodejs22.x`, `x86_64`,
+- The Lambda function, `name`: `index.handler` on `nodejs24.x`, `x86_64`,
   128 MB and 5 seconds (Lambda@Edge's limits for viewer request). Every change
   to the package publishes a new version, and `qualified_arn` is the latest.
 
@@ -69,8 +69,15 @@ version, which takes effect once the distribution runs the new
 `qualified_arn`.
 
 `mirrors` takes the same keys and folders as `distribution`'s `mirrors`, and the
-same rules: kebab-case keys, at least one folder per mirror, and folders that
-are key prefixes ending in `/`, with no `*`, `?`, `.` or `..` and no overlap.
+same rules:
+
+- kebab-case keys, and at least one folder per mirror;
+- folders that are key prefixes ending in `/`, such as `documents/formation/`,
+  whose segments hold only ASCII letters, digits, `.`, `_` and `-`, so no `*`,
+  `?`, spaces or other punctuation;
+- no empty, `.` or `..` segment, and no two folders of a mirror that overlap or
+  repeat.
+
 The function strips `/files/<key>` from any path under a granted folder, so a
 looser rule here would widen what it sends to a mirror.
 
@@ -141,11 +148,18 @@ replicated function", for its 10-minute delete timeout.
   removed from the pool or from the group keeps access until their ID token
   expires, `id_token_minutes` at most. After that the refresh token renews it
   until the refresh token expires. The session cookies last 12 hours, whatever
-  `refresh_token_hours` is.
-- **Runtime.** Lambda deprecates `nodejs22.x` on May 30, 2027, and blocks
-  updates to functions on it from August 31, 2027
+  `refresh_token_hours` is. `id_token_minutes` may not exceed
+  `refresh_token_hours` × 60, so the ID and access tokens never outlive the
+  refresh token; the plan fails otherwise.
+- **Runtime.** The function runs on `nodejs24.x`, which AWS supports on
+  Lambda@Edge ([AWS Lambda adds support for Node.js 24](https://aws.amazon.com/about-aws/whats-new/2025/11/aws-lambda-nodejs-24/)).
+  Node.js 24 has no callback-style handlers; `index.handler` is async. Lambda
+  deprecates `nodejs24.x` on April 30, 2028, blocks creating functions on it
+  from June 1, 2028, and blocks updating them from July 1, 2028
   ([Lambda runtimes](https://docs.aws.amazon.com/lambda/latest/dg/lambda-runtimes.html)).
-  Lambda@Edge can't create or update a function on a deprecated runtime.
+  Lambda@Edge can't create or update a function on a deprecated Node.js
+  runtime, so from April 30, 2028 no change to the code or `config.json`
+  deploys until the module moves to a newer runtime.
 
 ## Usage
 
@@ -221,7 +235,7 @@ No modules.
 | sign\_in\_domain | The user pool's sign-in (managed login) domain (output `sign_in_domain` of `user-pool`), for example `sign-in.example.com`. The function sends viewers there to sign in and trades codes for tokens there. | `string` | n/a | yes |
 | site\_domain | FQDN the site is served on, for example `internal.example.com`. The app client's callback is `https://<site_domain>/_auth/callback` and its sign-out URL `https://<site_domain>/`. | `string` | n/a | yes |
 | user\_pool\_id | ID of the Cognito user pool the site signs in against (output `user_pool_id` of `user-pool`), in `us-east-1`. | `string` | n/a | yes |
-| id\_token\_minutes | How long an ID token (and an access token) lasts, in minutes: 5 to 1440, as Cognito allows. The function verifies the ID token offline, so a user removed from the pool or the group keeps access until theirs expires. | `number` | `60` | no |
+| id\_token\_minutes | How long an ID token (and an access token) lasts, in minutes: 5 to 1440, as Cognito allows, and no longer than the refresh token (`refresh_token_hours` × 60). The function verifies the ID token offline, so a user removed from the pool or the group keeps access until theirs expires. | `number` | `60` | no |
 | mirrors | The granted folders of other private buckets that the site serves, keyed by the mirror's project key (kebab-case): the same keys and folders as `distribution`'s `mirrors`, without the bucket. Each folder is a key prefix ending in `/`, for example `documents/formation/`. The function serves `/files/<key>/<folder>…` from that mirror, with the `/files/<key>` prefix stripped, and every other path from the site. | `map(list(string))` | `{}` | no |
 | refresh\_token\_hours | How long a refresh token lasts, in hours: 1 to 87600, as Cognito allows. A session ends when it expires. The session cookies last 12 hours whatever this is, so a longer refresh token doesn't make a session longer. | `number` | `12` | no |
 

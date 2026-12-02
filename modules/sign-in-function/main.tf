@@ -160,7 +160,7 @@ resource "aws_lambda_function" "this" {
   filename         = data.archive_file.package.output_path
   source_code_hash = data.archive_file.package.output_base64sha256
 
-  runtime       = "nodejs22.x"
+  runtime       = "nodejs24.x"
   handler       = "index.handler"
   architectures = ["x86_64"]
 
