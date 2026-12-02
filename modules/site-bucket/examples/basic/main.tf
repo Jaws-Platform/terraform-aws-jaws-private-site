@@ -17,7 +17,7 @@ module "site_bucket" {
   project   = "internal"
 
   # The role that applies this bucket must be among the admins.
-  admin_principal_arns     = ["arn:aws:iam::123456789012:role/acme-internal-apply"] # the role that applies this bucket
+  admin_principal_arns     = ["arn:aws:iam::123456789012:role/acme-internal-apply"]
   writer_principal_arns    = ["arn:aws:iam::123456789012:role/acme-internal-sync"]
   reader_distribution_arns = ["arn:aws:cloudfront::123456789012:distribution/E1234567890ABC"]
 }

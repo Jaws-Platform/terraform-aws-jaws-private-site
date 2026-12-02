@@ -36,10 +36,10 @@ and has no dependency on Jaws: everything is a plain input.
 
 | Module | What it is |
 | --- | --- |
-| `site-bucket` | The site's bucket. Only its distribution and the named admins read objects; only the named writers write `prod/`. |
-| `distribution` | The certificate, the CloudFront distribution with the sign-in function on every behavior, other buckets' folders as extra origins, private response headers, and the DNS records. |
-| `user-pool` | The Cognito user pool shared by every private site: admin-created users only, MFA required (an authenticator app), a custom sign-in domain, and groups. |
-| `sign-in-function` | One site's Lambda@Edge sign-in function, its role and its Cognito app client. |
+| [`site-bucket`](https://github.com/Jaws-Platform/terraform-aws-jaws-private-site/tree/main/modules/site-bucket) | The site's bucket. Only its distribution and the named admins read objects; only the named writers write `prod/`. |
+| [`distribution`](https://github.com/Jaws-Platform/terraform-aws-jaws-private-site/tree/main/modules/distribution) | The certificate, the CloudFront distribution with the sign-in function on every behavior, other buckets' folders as extra origins, private response headers, and the DNS records. |
+| [`user-pool`](https://github.com/Jaws-Platform/terraform-aws-jaws-private-site/tree/main/modules/user-pool) | The Cognito user pool shared by every private site: admin-created users only, MFA required (an authenticator app), a custom sign-in domain, and groups. |
+| [`sign-in-function`](https://github.com/Jaws-Platform/terraform-aws-jaws-private-site/tree/main/modules/sign-in-function) | One site's Lambda@Edge sign-in function, its role and its Cognito app client. |
 
 See the
 [CHANGELOG](https://github.com/Jaws-Platform/terraform-aws-jaws-private-site/blob/main/CHANGELOG.md)
@@ -87,7 +87,7 @@ module "user_pool" {
   source  = "Jaws-Platform/jaws-private-site/aws//modules/user-pool"
   version = "0.2.0" # x-release-please-version
 
-  name        = "acme-platform"
+  name        = "acme-sign-in"
   domain_name = "sign-in.example.com"
   zone_id     = "Z0123456789ABCDEFGHIJ"
 
@@ -148,12 +148,21 @@ is the same, as a configuration that validates.
   [`distribution`](https://registry.terraform.io/modules/Jaws-Platform/jaws-private-site/aws/latest/submodules/distribution)
   describes. The mirror's bucket must use SSE-S3, which an origin access control
   reads with no key policy.
+- **Use jaws-foundation 0.6.0 or later** for the mirrors' buckets:
+  `private-bucket` gained `cloudfront_readers` in 0.6.0.
 - **List the role that applies this module among `admin_principal_arns`.** The
   bucket's policy denies every other principal any change to the bucket's
   configuration, the policy included. A role that isn't listed creates the
   policy once and can't change it again. Give the IAM role's ARN, never an
   `sts` session ARN, and for an Identity Center role, its full ARN with the
   path.
+- **Give the writers their IAM permissions.** Being in `writer_principal_arns`
+  only exempts a principal from the bucket policy's write denies; it grants
+  nothing. The site's sync role still needs, in IAM, `s3:PutObject` and
+  `s3:DeleteObject` on `<bucket>/prod/*`, `s3:ListBucket` on the bucket under
+  `prod/`, `cloudfront:ListDistributions`, and `cloudfront:CreateInvalidation`
+  on the distribution (`distribution_arn`). jaws-ci's `private-site/deploy`
+  policy grants exactly these.
 - **Plan and apply in one job.** `archive_file` writes the function's zip when
   Terraform reads it, to
   `.terraform/sign-in-function/<name_root>-<project>-sign-in.zip` under the
@@ -164,6 +173,11 @@ is the same, as a configuration that validates.
   applied by another, on a fresh checkout, has no zip to upload.
 - **Configure the AWS provider in `us-east-1`.** Every module has a
   precondition that fails the plan in any other region.
+- **Give the zone's apex an A record before the first apply.** Cognito creates
+  the custom sign-in domain, for example `sign-in.example.com`, only when its
+  parent domain, `example.com`, resolves. Any address will do, a placeholder
+  included. See
+  [`user-pool`'s notes](https://github.com/Jaws-Platform/terraform-aws-jaws-private-site/tree/main/modules/user-pool#notes).
 - **Put the site's users in `group`**, through `user-pool`'s `groups`. A user
   with a valid sign-in who isn't in the group is refused.
 
@@ -190,9 +204,12 @@ the bucket:
 - The bucket has a hard-coded `prevent_destroy`. Either take the whole
   `site-bucket` out of state
   (`terraform state rm 'module.private_site.module.site_bucket'`), then empty
-  and delete the bucket by hand; or empty the bucket first, so that losing its
-  policy exposes nothing, take only the bucket out of state, let the apply
-  remove the rest, and delete the empty bucket by hand. See
+  and delete the bucket by hand; or empty the bucket first, of every version
+  and delete marker, so that losing its policy exposes nothing, take only the
+  bucket out of state, let the apply remove the rest, and delete the empty
+  bucket by hand. Empty and delete it as one of the admins, or as the account's
+  root user: the bucket's policy denies deleting objects, and the bucket, to
+  everyone else. See
   [`site-bucket`](https://registry.terraform.io/modules/Jaws-Platform/jaws-private-site/aws/latest/submodules/site-bucket).
 - Lambda deletes the function only after CloudFront has deleted its replicas,
   typically a few hours after the distribution is gone. The first apply fails

@@ -153,8 +153,12 @@ run "composes_one_site" {
     error_message = "the read fence must spare exactly the site's distribution"
   }
 
+  # All three admin fences must be there, or the alltrue below checks fewer.
   assert {
-    condition = alltrue([
+    condition = length([
+      for s in jsondecode(module.site_bucket.policy).Statement : s.Sid
+      if contains(["DenyReadsToOthers", "DenyWritesOutsideProd", "DenyUnmanagedConfiguration"], s.Sid)
+      ]) == 3 && alltrue([
       for s in jsondecode(module.site_bucket.policy).Statement :
       s.Condition.ArnNotEquals["aws:PrincipalArn"] == [
         "arn:aws:iam::123456789012:role/acme-internal-apply",
@@ -162,7 +166,7 @@ run "composes_one_site" {
       ]
       if contains(["DenyReadsToOthers", "DenyWritesOutsideProd", "DenyUnmanagedConfiguration"], s.Sid)
     ])
-    error_message = "the bucket's admins must be exactly admin_principal_arns"
+    error_message = "the bucket's three admin fences must each name exactly admin_principal_arns"
   }
 
   assert {
@@ -310,7 +314,27 @@ run "no_mirrors" {
 
 # `<name_root>-<project>` fits site-bucket's 63 characters, but the function,
 # its role and its client are `<name_root>-<project>-sign-in`, which Lambda and
-# IAM cap at 64.
+# IAM cap at 64. At 56 characters, the function's name is exactly 64, and so is
+# a one-letter mirror key's access control, `<name_root>-<project>/files/p`.
+run "accepts_a_function_name_of_64_characters" {
+  command = plan
+
+  variables {
+    project = "internal-documents-and-records-of-the-holding-compa"
+    mirrors = {
+      p = {
+        bucket_regional_domain_name = "acme-paperwork.s3.us-east-1.amazonaws.com"
+        folders                     = ["documents/"]
+      }
+    }
+  }
+
+  assert {
+    condition     = length(output.bucket_name) == 56 && length(module.sign_in_function.function_name) == 64
+    error_message = "a 56-character <name_root>-<project> and its 64-character sign-in function must be accepted"
+  }
+}
+
 run "rejects_a_function_name_over_64_characters" {
   command = plan
 

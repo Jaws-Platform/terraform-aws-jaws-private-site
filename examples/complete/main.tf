@@ -31,7 +31,7 @@ provider "aws" {
 module "user_pool" {
   source = "../../modules/user-pool"
 
-  name        = "${local.name_root}-platform"
+  name        = "${local.name_root}-sign-in"
   domain_name = "sign-in.example.com"
   zone_id     = "Z0123456789ABCDEFGHIJ"
 
