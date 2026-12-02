@@ -16,6 +16,7 @@ const TOKEN_URL = "https://sign-in.example.com/oauth2/token";
 const CALLBACK_URL = "https://internal.example.com/_auth/callback";
 const ATTRIBUTES = "; Path=/; Secure; HttpOnly; SameSite=Lax";
 const FAILED = "Sign-in failed. Go back to the site and try again.";
+const NOT_IN_GROUP = "This account can't open this site. Sign out at /_auth/sign-out and sign in with another account.";
 
 const config = () => ({
   region: "us-east-1",
@@ -82,8 +83,10 @@ const json = (status, body) =>
  * Cognito's token endpoint and records every call, and a handler.
  */
 function site() {
-  const s = { key: keyPair("key-1"), calls: [], logs: [], issued: {} };
+  const s = { key: keyPair("key-1"), calls: [], logs: [], issued: {}, clock: NOW };
   s.jwks = [s.key.jwk];
+  // The JWKS endpoint, as Cognito answers. A test replaces it to fail.
+  s.serveJwks = () => json(200, { keys: s.jwks });
   s.token = (overrides = {}, header = {}) => signToken(s.key, idClaims(overrides), header);
   // The token endpoint, as Cognito answers. A test replaces it to fail.
   s.respond = (form) => {
@@ -109,17 +112,18 @@ function site() {
       method: init.method ?? "GET",
       headers: new Headers(init.headers),
       body: init.body === undefined ? undefined : String(init.body),
+      signal: init.signal,
     };
     s.calls.push(call);
-    if (call.url === JWKS_URL && call.method === "GET") return json(200, { keys: s.jwks });
-    if (call.url === TOKEN_URL && call.method === "POST") return s.respond(new URLSearchParams(call.body));
+    if (call.url === JWKS_URL && call.method === "GET") return s.serveJwks(init.signal);
+    if (call.url === TOKEN_URL && call.method === "POST") return s.respond(new URLSearchParams(call.body), init.signal);
     return json(404, { message: "not found" });
   };
   const log = (entry) => {
     s.logs.push(entry);
     allLogs.push(entry);
   };
-  const handler = createHandler({ config: config(), fetch, now: () => NOW, log });
+  const handler = createHandler({ config: config(), fetch, now: () => s.clock, log });
   s.run = (request) => handler(viewerRequest(request));
   s.jwksCalls = () => s.calls.filter((call) => call.url === JWKS_URL).length;
   s.tokenCalls = () => s.calls.filter((call) => call.url === TOKEN_URL);
@@ -257,7 +261,7 @@ test("passes_a_valid_session", async () => {
 
   const head = await s.run({ uri: "/docs/a.pdf", querystring: "v=1", method: "HEAD", cookies: [session(s.token())] });
   assert.equal(head.uri, "/docs/a.pdf");
-  assert.equal(head.querystring, "v=1");
+  assert.equal(head.querystring, "");
   assert.equal(s.tokenCalls().length, 0);
 });
 
@@ -289,9 +293,11 @@ test("rejects_an_expired_token_without_refresh", async () => {
 
 test("rejects_forged_tokens", async () => {
   const s = site();
-  // A valid request first, so the JWKS is cached.
+  // A valid request first, so the JWKS is cached, and a minute later, so an
+  // unknown kid may refetch it.
   assert.equal((await s.run({ uri: "/a.pdf", cookies: [session(s.token())] })).uri, "/a.pdf");
   assert.equal(s.jwksCalls(), 1);
+  s.clock = NOW + 60;
 
   const claims = b64(idClaims());
   const hsHead = b64({ kid: "key-1", alg: "HS256" });
@@ -450,7 +456,8 @@ test("callback_fails_closed", async () => {
     "a refresh token that would break the cookie": () => json(200, { id_token: s.token(), refresh_token: "a; Domain=example.com" }),
   };
   const rejected = {
-    "a token without the group": () => json(200, { id_token: s.token({ "cognito:groups": [] }), refresh_token: refreshToken() }),
+    "an expired token without the group": () =>
+      json(200, { id_token: s.token({ "cognito:groups": [], exp: NOW }), refresh_token: refreshToken() }),
     "a token for another client": () => json(200, { id_token: s.token({ aud: "other" }), refresh_token: refreshToken() }),
     "an expired token": () => json(200, { id_token: s.token({ exp: NOW }), refresh_token: refreshToken() }),
     "a token from another key": () => json(200, { id_token: signToken(keyPair("key-1"), idClaims()), refresh_token: refreshToken() }),
@@ -464,6 +471,22 @@ test("callback_fails_closed", async () => {
       assertSignInFailed(response, name);
       assert.equal(s.logs.at(-1).outcome, outcome, name);
     }
+  }
+});
+
+test("callback_refuses_an_account_outside_the_group", async () => {
+  const s = site();
+  for (const groups of [["another-site"], [], undefined]) {
+    s.respond = () => json(200, { id_token: s.token({ "cognito:groups": groups }), refresh_token: refreshToken() });
+    const start = assertSignInRedirect(await s.run({ uri: "/docs/" }));
+    const code = secret(randomUUID());
+    const response = await s.run({ uri: "/_auth/callback", querystring: `code=${code}&state=${start.state}`, cookies: [start.cookie] });
+    assertGenerated(response, "403");
+    assert.deepEqual(response.headers["content-type"], [{ key: "Content-Type", value: "text/plain" }]);
+    assert.equal(response.body, NOT_IN_GROUP);
+    assert.equal(response.headers.location, undefined);
+    assert.equal(response.headers["set-cookie"], undefined);
+    assert.deepEqual(s.logs.at(-1), { outcome: "callback-not-in-group", path: "/_auth/callback" });
   }
 });
 
@@ -518,19 +541,20 @@ test("lists_a_granted_folder", async () => {
     cookies: [session(s.token())],
   });
   assert.equal(result.uri, "/");
-  assert.equal(result.querystring, "list-type=2&prefix=documents%2Fformation%2F&delimiter=%2F&continuation-token=abc");
+  assert.equal(result.querystring, "list-type=2&prefix=documents%2Fformation%2F&continuation-token=abc");
 });
 
 test("listing_ignores_viewer_prefix", async () => {
   const s = site();
   const result = await s.run({
     uri: "/files/paperwork/documents/formation/",
-    querystring: "prefix=documents%2F&delimiter=&list-type=1&prefix=%2F",
+    querystring: "prefix=documents%2F&delimiter=%2F&list-type=1&prefix=%2F",
     cookies: [session(s.token())],
   });
   assert.equal(result.uri, "/");
-  assert.equal(result.querystring, "list-type=2&prefix=documents%2Fformation%2F&delimiter=%2F");
+  assert.equal(result.querystring, "list-type=2&prefix=documents%2Fformation%2F");
   assert.deepEqual(new URLSearchParams(result.querystring).getAll("prefix"), ["documents/formation/"]);
+  assert.equal(new URLSearchParams(result.querystring).has("delimiter"), false);
 });
 
 test("leaves_an_ungranted_folder_alone", async () => {
@@ -540,9 +564,82 @@ test("leaves_an_ungranted_folder_alone", async () => {
   assert.equal(file.uri, "/files/paperwork/documents/tax/x.pdf");
   const folder = await s.run({ uri: "/files/paperwork/documents/tax/", querystring: "list-type=2", cookies });
   assert.equal(folder.uri, "/files/paperwork/documents/tax/index.html");
-  assert.equal(folder.querystring, "list-type=2");
+  assert.equal(folder.querystring, "");
   const escape = await s.run({ uri: "/files/paperwork/documents/formation/../tax/x.pdf", cookies });
   assert.equal(escape.uri, "/files/paperwork/documents/formation/../tax/x.pdf");
+});
+
+test("an_unrecognized_mirror_path_loses_its_query", async () => {
+  const s = site();
+  const cookies = [session(s.token())];
+  const result = await s.run({ uri: "/files/paperwork/x", querystring: "list-type=2&prefix=", cookies });
+  assert.equal(result.uri, "/files/paperwork/x/index.html");
+  assert.equal(result.querystring, "");
+  const other = await s.run({ uri: "/files/other-mirror/documents/", querystring: "list-type=2&prefix=documents%2F", cookies });
+  assert.equal(other.uri, "/files/other-mirror/documents/index.html");
+  assert.equal(other.querystring, "");
+});
+
+test("bounds_jwks_refetches", async () => {
+  const s = site();
+  assert.equal((await s.run({ uri: "/a.pdf", cookies: [session(s.token())] })).uri, "/a.pdf");
+  assert.equal(s.jwksCalls(), 1);
+  const forged = () => session(signToken(keyPair("key-unknown"), idClaims()));
+  // Within a minute of the cold load: no refetch.
+  assertSignInRedirect(await s.run({ uri: "/a.pdf", cookies: [forged()] }));
+  assert.equal(s.jwksCalls(), 1);
+  // Two unknown kids in a row, a minute on: one refetch.
+  s.clock = NOW + 60;
+  assertSignInRedirect(await s.run({ uri: "/a.pdf", cookies: [forged()] }));
+  assertSignInRedirect(await s.run({ uri: "/a.pdf", cookies: [forged()] }));
+  assert.equal(s.jwksCalls(), 2);
+  // Once the clock passes a minute from that refetch, another is allowed.
+  s.clock = NOW + 120;
+  assertSignInRedirect(await s.run({ uri: "/a.pdf", cookies: [forged()] }));
+  assert.equal(s.jwksCalls(), 3);
+  // Valid sessions pass all along.
+  assert.equal((await s.run({ uri: "/a.pdf", cookies: [session(s.token())] })).uri, "/a.pdf");
+  assert.equal(s.jwksCalls(), 3);
+});
+
+test("a_hung_fetch_fails_closed", async (t) => {
+  // Every fetch gets AbortSignal.timeout(2000). Here the timeout fires at
+  // once, so a fetch that never answers is aborted without a 2-second wait.
+  const timeouts = [];
+  t.mock.method(AbortSignal, "timeout", (ms) => {
+    timeouts.push(ms);
+    const controller = new AbortController();
+    setImmediate(() => controller.abort(new DOMException("The operation timed out.", "TimeoutError")));
+    return controller.signal;
+  });
+  // A fetch that never answers, but honors its abort signal.
+  const hang = (signal) =>
+    new Promise((resolve, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
+
+  // The callback: Cognito's token endpoint hangs, and the sign-in fails with the 400 page.
+  const s = site();
+  s.respond = (form, signal) => hang(signal);
+  const start = assertSignInRedirect(await s.run({ uri: "/docs/" }));
+  const code = secret(randomUUID());
+  assertSignInFailed(await s.run({ uri: "/_auth/callback", querystring: `code=${code}&state=${start.state}`, cookies: [start.cookie] }));
+  assert.equal(s.logs.at(-1).outcome, "callback-exchange-failed");
+
+  // A refresh: the token endpoint hangs, and the browser is sent to sign in.
+  assertSignInRedirect(await s.run({ uri: "/docs/", cookies: [session(s.token({ exp: NOW }), refreshToken())] }));
+  assert.equal(s.logs.at(-1).outcome, "refresh-failed");
+
+  // A cold instance whose JWKS request hangs: the session can't be checked, so it signs in again.
+  const cold = site();
+  cold.serveJwks = (signal) => hang(signal);
+  assertSignInRedirect(await cold.run({ uri: "/docs/", cookies: [session(cold.token())] }));
+  assert.equal(cold.logs.at(-1).outcome, "sign-in");
+
+  const calls = [...s.calls, ...cold.calls];
+  assert.equal(calls.length, 4);
+  assert.ok(calls.every((call) => call.signal instanceof AbortSignal));
+  assert.deepEqual(timeouts, Array(calls.length).fill(2000));
 });
 
 test("fetches_the_jwks_once", async () => {
@@ -583,6 +680,10 @@ test("logs_hold_no_secrets", async (t) => {
   await s.run({ uri: "/docs/", method: "POST" });
   await s.run({ uri: "/_auth/callback", querystring: `code=${code}&state=${start.state}`, cookies: [start.cookie] });
   await s.run({ uri: "/_auth/sign-out", cookies: [session(id, refresh)] });
+  s.respond = () => json(200, { id_token: s.token({ "cognito:groups": [] }), refresh_token: refreshToken() });
+  const outsider = assertSignInRedirect(await s.run({ uri: "/docs/" }));
+  await s.run({ uri: "/_auth/callback", querystring: `code=${secret(randomUUID())}&state=${outsider.state}`, cookies: [outsider.cookie] });
+  assert.equal(s.logs.at(-1).outcome, "callback-not-in-group");
 
   for (const mock of consoleCalls) assert.equal(mock.mock.callCount(), 0, "the handler writes through log only");
   assert.ok(allLogs.length >= 10);

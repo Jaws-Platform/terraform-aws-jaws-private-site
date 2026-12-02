@@ -3,7 +3,8 @@
  * here before CloudFront looks at its cache or its origin.
  *
  * In order (the spec's "What a request goes through"):
- *   1. `/_auth/callback` trades Cognito's code for tokens and sets the session.
+ *   1. `/_auth/callback` trades Cognito's code for tokens and sets the session,
+ *      or answers 403 to an account that isn't in the site's group.
  *   2. `/_auth/sign-out` clears the session and signs out of Cognito.
  *   3. A valid ID token passes, after the URI rewrites in paths.mjs.
  *   4. An expired, otherwise valid ID token with a refresh token is refreshed,
@@ -15,7 +16,7 @@
  * cookie, a token, a code, a state, a verifier or an email.
  */
 import { parseCookies, setCookie } from "./cookies.mjs";
-import { createKeyStore, inspectIdToken, verifyIdToken } from "./jwt.mjs";
+import { FETCH_TIMEOUT_MS, createKeyStore, inspectIdToken, verifyIdToken } from "./jwt.mjs";
 import { rewrite, safeRedirectPath } from "./paths.mjs";
 import { challengeFor, createNonce, createVerifier, nonceMatches } from "./pkce.mjs";
 
@@ -29,6 +30,8 @@ const CALLBACK_PATH = "/_auth/callback";
 const SIGN_OUT_PATH = "/_auth/sign-out";
 
 const SIGN_IN_FAILED = "Sign-in failed. Go back to the site and try again.";
+const NOT_IN_GROUP =
+  "This account can't open this site. Sign out at /_auth/sign-out and sign in with another account.";
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
 // The sign-in cookie: `<nonce>.<verifier>`, both base64url.
 const SIGN_IN_VALUE = /^([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)$/;
@@ -83,7 +86,7 @@ function decodeState(value) {
  * @returns {(event: any) => Promise<object>} a Lambda@Edge viewer-request handler
  */
 export function createHandler({ config, fetch, now, log }) {
-  const getKey = createKeyStore({ url: `${config.issuer}/.well-known/jwks.json`, fetch });
+  const getKey = createKeyStore({ url: `${config.issuer}/.well-known/jwks.json`, fetch, now });
   const verifyOptions = { issuer: config.issuer, clientId: config.clientId, group: config.group, now, getKey };
   const tokenUrl = `https://${config.signInDomain}/oauth2/token`;
   const redirectUri = `https://${config.siteDomain}${CALLBACK_PATH}`;
@@ -91,13 +94,17 @@ export function createHandler({ config, fetch, now, log }) {
     `https://${config.signInDomain}/logout?client_id=${encodeURIComponent(config.clientId)}` +
     `&logout_uri=${encodeURIComponent(`https://${config.siteDomain}/`)}`;
 
-  /** Cognito's token endpoint: the parsed JSON of a 2xx answer, or null for any failure. */
+  /**
+   * Cognito's token endpoint: the parsed JSON of a 2xx answer, or null for any
+   * failure, a request that takes longer than FETCH_TIMEOUT_MS included.
+   */
   async function tokenEndpoint(params) {
     try {
       const response = await fetch(tokenUrl, {
         method: "POST",
         headers: { "content-type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams(params).toString(),
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       });
       if (!response.ok) return null;
       const body = await response.json();
@@ -154,7 +161,13 @@ export function createHandler({ config, fetch, now, log }) {
     if (tokens === null || typeof tokens.id_token !== "string" || typeof tokens.refresh_token !== "string") {
       return failed("callback-exchange-failed");
     }
-    if ((await verifyIdToken(tokens.id_token, verifyOptions)) === null) return failed("callback-token-rejected");
+    const checked = await inspectIdToken(tokens.id_token, verifyOptions);
+    // Signed in, but not a member of this site's group: say so, rather than
+    // send them round the sign-in again.
+    if (checked?.status === "not-in-group") {
+      return ["callback-not-in-group", plainText("403", "Forbidden", NOT_IN_GROUP)];
+    }
+    if (checked?.status !== "valid") return failed("callback-token-rejected");
 
     let sessionCookies;
     try {
@@ -196,10 +209,10 @@ export function createHandler({ config, fetch, now, log }) {
 
     const idToken = cookies.get(ID_COOKIE);
     const session = idToken === undefined ? null : await inspectIdToken(idToken, verifyOptions);
-    if (session !== null && !session.expired) return ["pass", rewrite(request, config)];
+    if (session?.status === "valid") return ["pass", rewrite(request, config)];
 
     const refreshToken = cookies.get(REFRESH_COOKIE);
-    if (session !== null && session.expired && refreshToken) {
+    if (session?.status === "expired" && refreshToken) {
       const idCookie = await refresh(refreshToken);
       if (idCookie !== null) return ["refreshed", redirect(safeRedirectPath(pathAndQuery(request)), [idCookie])];
       return ["refresh-failed", unauthenticated(request)];

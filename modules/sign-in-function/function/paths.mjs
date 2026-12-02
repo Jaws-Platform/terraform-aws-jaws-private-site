@@ -6,7 +6,10 @@
 // Printable ASCII without the space. Browsers strip tabs and newlines from a
 // URL, so `/\t/evil.example` would become `//evil.example`.
 const PRINTABLE = /^[\x21-\x7e]*$/;
-// A `.` or `..` path segment, plain or percent-encoded.
+// A `.` or `..` path segment, plain or percent-encoded, between plain `/`s.
+// Dot segments split by an encoded slash (`..%2F..%2F`) pass this check. It
+// is defence in depth only: the mirror bucket's policy, which grants nothing
+// outside the granted folders, is the boundary.
 const DOT_SEGMENT = /(?:^|\/)(?:\.|%2e){1,2}(?:\/|$)/i;
 // A backslash, plain or percent-encoded, which some servers read as `/`.
 const BACKSLASH = /\\|%5c/i;
@@ -29,7 +32,9 @@ export function safeRedirectPath(value) {
 /**
  * The granted folder of a mirror that `uri` falls under, if any:
  * `/files/<key>/<folder>…` for a folder in `config.mirrors[key]`. A path with
- * a dot segment or a backslash below the prefix is never a mirror path.
+ * a dot segment or a backslash below the prefix is never a mirror path. Dot
+ * segments split by `%2F` pass that check; the bucket policy's folder grants,
+ * not this function, are the boundary.
  *
  * @param {string} uri
  * @param {{ mirrors?: Record<string, string[]> }} config
@@ -50,12 +55,15 @@ function grantedFolder(uri, config) {
 /**
  * Rewrites a signed-in request for its origin:
  *
- * - a granted folder itself (`/files/<key>/<folder>`) becomes a listing of the
- *   mirror bucket's root, with only that folder as `prefix` and only the
- *   viewer's `continuation-token` carried over;
- * - anything else under a granted folder loses its `/files/<key>` prefix and
- *   its query, so the origin sees the mirror's own key;
+ * - a granted folder itself (`/files/<key>/<folder>`) becomes a recursive
+ *   listing of the mirror bucket's root (ListObjectsV2 with no delimiter, so
+ *   every key under the folder, sub-folders included), with only that folder
+ *   as `prefix` and only the viewer's `continuation-token` carried over;
+ * - anything else under a granted folder loses its `/files/<key>` prefix, so
+ *   the origin sees the mirror's own key;
  * - everything else gets static-site's index rewrite.
+ *
+ * Every request but a listing loses its query string: no origin needs one.
  *
  * @template {{ uri: string, querystring: string }} R
  * @param {R} request
@@ -68,17 +76,20 @@ export function rewrite(request, config) {
 
   if (mirror !== null && mirror.objectKey === mirror.folder) {
     const token = new URLSearchParams(request.querystring).get("continuation-token");
-    let querystring = `list-type=2&prefix=${encodeURIComponent(mirror.folder)}&delimiter=%2F`;
+    let querystring = `list-type=2&prefix=${encodeURIComponent(mirror.folder)}`;
     if (token) querystring += `&continuation-token=${encodeURIComponent(token)}`;
     request.uri = "/";
     request.querystring = querystring;
-  } else if (mirror !== null) {
+    return request;
+  }
+
+  if (mirror !== null) {
     request.uri = `/${mirror.objectKey}`;
-    request.querystring = "";
   } else if (uri.endsWith("/")) {
     request.uri = `${uri}index.html`;
   } else if (!uri.includes(".")) {
     request.uri = `${uri}/index.html`;
   }
+  request.querystring = "";
   return request;
 }

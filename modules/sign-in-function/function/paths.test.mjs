@@ -53,7 +53,7 @@ test("rewrites a folder to its index, as static-site does", () => {
   assert.deepEqual(rewritten("/"), { uri: "/index.html", querystring: "" });
   assert.deepEqual(rewritten("/docs/"), { uri: "/docs/index.html", querystring: "" });
   assert.deepEqual(rewritten("/docs"), { uri: "/docs/index.html", querystring: "" });
-  assert.deepEqual(rewritten("/docs/a.pdf", "v=2"), { uri: "/docs/a.pdf", querystring: "v=2" });
+  assert.deepEqual(rewritten("/docs/a.pdf", "v=2"), { uri: "/docs/a.pdf", querystring: "" });
   assert.deepEqual(rewritten("/v1.0/page"), { uri: "/v1.0/page", querystring: "" });
 });
 
@@ -76,26 +76,25 @@ test("a sub-folder of a granted folder goes to the origin as it is, without a li
   });
 });
 
-test("lists a granted folder with only its own prefix", () => {
+test("lists a granted folder, recursively, with only its own prefix", () => {
   assert.deepEqual(rewritten("/files/paperwork/documents/formation/"), {
     uri: "/",
-    querystring: "list-type=2&prefix=documents%2Fformation%2F&delimiter=%2F",
+    querystring: "list-type=2&prefix=documents%2Fformation%2F",
   });
-  assert.deepEqual(rewritten("/files/ledger/2026/", "prefix=&delimiter=&list-type=1&max-keys=1"), {
+  assert.deepEqual(rewritten("/files/ledger/2026/", "prefix=&delimiter=%2F&list-type=1&max-keys=1&start-after=a"), {
     uri: "/",
-    querystring: "list-type=2&prefix=2026%2F&delimiter=%2F",
+    querystring: "list-type=2&prefix=2026%2F",
   });
 });
 
 test("carries the continuation token, encoded, and nothing else", () => {
   assert.deepEqual(rewritten("/files/paperwork/documents/formation/", "continuation-token=1%2Ba%2Fb%3D%26prefix%3D"), {
     uri: "/",
-    querystring:
-      "list-type=2&prefix=documents%2Fformation%2F&delimiter=%2F&continuation-token=1%2Ba%2Fb%3D%26prefix%3D",
+    querystring: "list-type=2&prefix=documents%2Fformation%2F&continuation-token=1%2Ba%2Fb%3D%26prefix%3D",
   });
   assert.equal(
     rewritten("/files/paperwork/documents/formation/", "continuation-token=").querystring,
-    "list-type=2&prefix=documents%2Fformation%2F&delimiter=%2F",
+    "list-type=2&prefix=documents%2Fformation%2F",
   );
 });
 
@@ -117,6 +116,20 @@ test("leaves paths outside every granted folder to the index rewrite", () => {
     uri: "/files/ledger/documents/formation/a.pdf",
     querystring: "",
   });
+});
+
+test("clears the query on every path that isn't a listing", () => {
+  for (const [uri, querystring] of [
+    ["/docs/", "a=1"],
+    ["/docs/a.pdf", "response-content-type=text%2Fhtml"],
+    ["/files/paperwork/x", "list-type=2&prefix="],
+    ["/files/paperwork/documents/tax/", "list-type=2&prefix=documents%2Ftax%2F"],
+    ["/files/paperwork/documents/formation/../tax/", "list-type=2&prefix=documents%2Ftax%2F"],
+    ["/files/paperwork/documents/formation/2026/", "list-type=2&prefix=documents%2F"],
+  ]) {
+    assert.equal(rewritten(uri, querystring).querystring, "", uri);
+  }
+  assert.equal(rewritten("/files/paperwork/x", "list-type=2&prefix=").uri, "/files/paperwork/x/index.html");
 });
 
 test("never strips a mirror path with a dot segment or a backslash", () => {

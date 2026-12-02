@@ -83,7 +83,7 @@ CI runs these jobs on every pull request, and all of them are required on
 |---|---|
 | `commitlint` | Every commit in the range `base..head`, so rebase-merged commits are all checked |
 | `pr-title` | The title passes the same commitlint config as a commit, scope included |
-| `commitlint-rules` | Unit tests for the local rules, the scopes table, and the fixture messages |
+| `commitlint-rules` | `npm test`: unit tests for the local rules, the scopes table and the edge function's JavaScript, and the fixture messages |
 | `sign-in-function` | `node --test "modules/sign-in-function/function/*.test.mjs"`: the unit tests of the Lambda@Edge function's JavaScript |
 | `fmt` | `terraform fmt -check -recursive` |
 | `terraform` | Every module passed its `terraform (<module>)` job: `init -backend=false`, `validate`, `tflint`, `terraform test`, the terraform-docs diff, the tests of any script the module ships, and the module's examples |

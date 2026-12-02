@@ -8,19 +8,35 @@ import { createPublicKey, verify } from "node:crypto";
 const SEGMENT = /^[A-Za-z0-9_-]+$/;
 
 /**
+ * How long any request to Cognito may take, in milliseconds. A viewer-request
+ * function has 5 seconds, and the callback makes two requests in a row.
+ */
+export const FETCH_TIMEOUT_MS = 2000;
+
+/** The least time between two JWKS fetches, in seconds, once the first has run. */
+const REFETCH_SECONDS = 60;
+
+/**
  * The pool's signing keys, fetched on first use and kept for the life of the
- * instance. A kid that isn't cached refetches the JWKS once; a failed fetch
- * throws and keeps the keys it had.
+ * instance. A kid that isn't cached refetches the JWKS, but at most once a
+ * minute: anyone can make up a kid, and each fetch costs the request time and
+ * the region's Lambda concurrency. Within the minute an unknown kid is simply
+ * unknown. A failed fetch throws, keeps the keys it had, and starts the
+ * minute too. Until a first fetch succeeds, every call tries again, since
+ * nothing can be checked without the keys.
  *
- * @param {{ url: string, fetch: typeof globalThis.fetch }} options
+ * @param {{ url: string, fetch: typeof globalThis.fetch, now: () => number }} options
+ *   `now` returns epoch seconds.
  * @returns {(kid: string) => Promise<import("node:crypto").KeyObject | null>}
  */
-export function createKeyStore({ url, fetch }) {
+export function createKeyStore({ url, fetch, now }) {
   /** @type {Map<string, import("node:crypto").KeyObject> | null} */
   let keys = null;
+  let lastLoad = -Infinity;
 
   async function load() {
-    const response = await fetch(url);
+    lastLoad = now();
+    const response = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
     if (!response.ok) throw new Error(`the JWKS request answered ${response.status}`);
     const body = await response.json();
     const loaded = new Map();
@@ -41,6 +57,7 @@ export function createKeyStore({ url, fetch }) {
   return async function getKey(kid) {
     if (keys === null) await load();
     if (keys.has(kid)) return keys.get(kid);
+    if (now() - lastLoad < REFETCH_SECONDS) return null;
     await load();
     return keys.get(kid) ?? null;
   };
@@ -53,15 +70,20 @@ function decodeObject(segment) {
 }
 
 /**
- * Checks a token in full, except that an expired one is reported rather than
- * refused: `{ claims, expired }` for a token whose signature, issuer,
- * audience, use and group all hold, and `null` for anything else. Only a
- * genuine token can come back `expired`, which is what allows a refresh.
+ * Checks a token in full, and says which of three things it is. A token
+ * whose signature, issuer, audience and use all hold is:
+ *
+ * - `valid`: unexpired, and in the group;
+ * - `expired`: in the group, but `now() >= exp`, so it may be refreshed;
+ * - `not-in-group`: unexpired, but without the group in `cognito:groups`.
+ *
+ * Anything else is `null`, an expired token outside the group included. Only a
+ * genuine token can be any of the three; callers check for the one they want.
  *
  * @param {unknown} token
  * @param {{ issuer: string, clientId: string, group: string, now: () => number,
  *   getKey: (kid: string) => Promise<import("node:crypto").KeyObject | null> }} options
- * @returns {Promise<{ claims: Record<string, unknown>, expired: boolean } | null>}
+ * @returns {Promise<{ claims: Record<string, unknown>, status: "valid" | "expired" | "not-in-group" } | null>}
  */
 export async function inspectIdToken(token, { issuer, clientId, group, now, getKey }) {
   try {
@@ -78,16 +100,19 @@ export async function inspectIdToken(token, { issuer, clientId, group, now, getK
     const claims = decodeObject(encodedClaims);
     if (claims === null) return null;
     if (claims.iss !== issuer || claims.aud !== clientId || claims.token_use !== "id") return null;
-    const groups = claims["cognito:groups"];
-    if (!Array.isArray(groups) || !groups.includes(group)) return null;
     if (typeof claims.exp !== "number" || !Number.isFinite(claims.exp)) return null;
+    const groups = claims["cognito:groups"];
+    const inGroup = Array.isArray(groups) && groups.includes(group);
+    const expired = now() >= claims.exp;
+    if (!inGroup && expired) return null;
 
     const key = await getKey(header.kid);
     if (!key || key.asymmetricKeyType !== "rsa") return null;
     const signed = Buffer.from(`${encodedHeader}.${encodedClaims}`, "ascii");
     if (!verify("RSA-SHA256", signed, key, Buffer.from(encodedSignature, "base64url"))) return null;
 
-    return { claims, expired: now() >= claims.exp };
+    if (!inGroup) return { claims, status: "not-in-group" };
+    return { claims, status: expired ? "expired" : "valid" };
   } catch {
     return null;
   }
@@ -104,5 +129,5 @@ export async function inspectIdToken(token, { issuer, clientId, group, now, getK
  */
 export async function verifyIdToken(token, options) {
   const result = await inspectIdToken(token, options);
-  return result !== null && !result.expired ? result.claims : null;
+  return result?.status === "valid" ? result.claims : null;
 }

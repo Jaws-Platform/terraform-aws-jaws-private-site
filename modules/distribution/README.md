@@ -118,18 +118,26 @@ which an OAC reads with no key policy.
 A `GET` to a granted folder's path ending in `/`, such as
 `/files/paperwork/documents/formation/`, is a listing. The edge function
 rewrites it to the mirror bucket's root with the query
-`list-type=2&prefix=<folder>&delimiter=/`, carrying any `continuation-token`,
-and the OAC signs it as `ListObjectsV2`. **Listing goes through the bucket's
-root**, behind the same sign-in and the same folder boundary, which the bucket
-policy's `s3:prefix` condition enforces.
+`list-type=2&prefix=<folder>`, carrying any `continuation-token`, and the OAC
+signs it as `ListObjectsV2`. **Listing goes through the bucket's root**, behind
+the same sign-in and the same folder boundary, which the bucket policy's
+`s3:prefix` condition enforces.
+
+**A listing is recursive.** It has no `delimiter`, so it returns every key
+under the granted folder, sub-folders included, and its `prefix` is always
+exactly the granted folder, whatever the viewer asks for. S3 answers with at
+most 1000 keys a page: when `IsTruncated` is `true`, ask for the same folder
+again with `?continuation-token=<NextContinuationToken>`, percent-encoded. The
+site groups the keys by path itself.
 
 That is what the listing origin request policy is for. CloudFront forwards no
 query string to an origin unless a policy names it, so mirror behaviors forward
 exactly `list-type`, `prefix`, `delimiter` and `continuation-token`, with no
 headers and no cookies. The policy applies to every request on a mirror
-behavior. The edge function clears the query string on the mirror file requests
-it recognises, and anything else on a mirror behavior still meets the bucket
-policy's folder grants.
+behavior. The edge function builds a listing's query itself, with no
+`delimiter`, and clears the query string on every other request it passes, so
+no viewer's query reaches a mirror. Anything else on a mirror behavior still
+meets the bucket policy's folder grants.
 
 ## Response headers
 

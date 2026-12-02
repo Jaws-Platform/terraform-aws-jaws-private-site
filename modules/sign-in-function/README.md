@@ -146,11 +146,23 @@ replicated function", for its 10-minute delete timeout.
   file.
 - **Session lengths.** The function verifies the ID token offline, so a user
   removed from the pool or from the group keeps access until their ID token
-  expires, `id_token_minutes` at most. After that the refresh token renews it
-  until the refresh token expires. The session cookies last 12 hours, whatever
+  expires, `id_token_minutes` at most. Then the function tries the refresh
+  token, which renews the session only for a user who is still in the pool and
+  in the group. A removed user's refresh fails (Cognito refuses it, or the new
+  ID token lacks the group), so they are sent to sign in, and the sign-in
+  answers an account outside the group with a 403. A session ends when its
+  refresh token expires, and the session cookies last 12 hours, whatever
   `refresh_token_hours` is. `id_token_minutes` may not exceed
   `refresh_token_hours` × 60, so the ID and access tokens never outlive the
   refresh token; the plan fails otherwise.
+- **Signing out doesn't revoke the refresh token.** `/_auth/sign-out` clears
+  the session cookies and ends the managed login session at Cognito's
+  `/logout`, but the refresh token stays valid at Cognito until it expires, so
+  a copy of it would still work. To revoke a user's refresh tokens, use
+  `admin-user-global-sign-out`
+  (`aws cognito-idp admin-user-global-sign-out --user-pool-id <id> --username <name>`).
+  An ID token issued before that still passes the function's offline check
+  until it expires, `id_token_minutes` at most.
 - **Runtime.** The function runs on `nodejs24.x`, which AWS supports on
   Lambda@Edge ([AWS Lambda adds support for Node.js 24](https://aws.amazon.com/about-aws/whats-new/2025/11/aws-lambda-nodejs-24/)).
   Node.js 24 has no callback-style handlers; `index.handler` is async. Lambda
