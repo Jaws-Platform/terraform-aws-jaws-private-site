@@ -38,13 +38,157 @@ and has no dependency on Jaws: everything is a plain input.
 | --- | --- |
 | `site-bucket` | The site's bucket. Only its distribution and the named admins read objects; only the named writers write `prod/`. |
 | `distribution` | The certificate, the CloudFront distribution with the sign-in function on every behavior, other buckets' folders as extra origins, private response headers, and the DNS records. |
-| `user-pool` | The Cognito user pool shared by every private site: admin-created users only, MFA required, passkeys, a custom sign-in domain, and groups. |
+| `user-pool` | The Cognito user pool shared by every private site: admin-created users only, MFA required (an authenticator app), a custom sign-in domain, and groups. |
 | `sign-in-function` | One site's Lambda@Edge sign-in function, its role and its Cognito app client. |
 
-The root module, one private site, composes `site-bucket`, `sign-in-function`
-and `distribution` against a user pool. The modules are being built: see the
+See the
 [CHANGELOG](https://github.com/Jaws-Platform/terraform-aws-jaws-private-site/blob/main/CHANGELOG.md)
 for what each release holds.
+
+## The root module: one private site
+
+The root module is one private site. It composes three of the modules and
+takes the user pool as an input, because one pool serves every site: build it
+once with `user-pool`, with a group for each site.
+
+- **`site-bucket`**, `<name_root>-<project>`. Its policy names this site's
+  distribution as the only reader of `prod/`, besides `admin_principal_arns`,
+  and lets only `writer_principal_arns` and the admins write `prod/`.
+- **`sign-in-function`**, `<name_root>-<project>-sign-in`: the Lambda@Edge
+  function, its role and its app client in `user_pool`. It lets in only members
+  of `group`.
+- **`distribution`**, for `domain_name` in `zone_id`. It serves the bucket's
+  `prod/` and each mirror's granted folders, and runs the function's published
+  version on viewer request on every behavior.
+
+The bucket and the distribution need each other without forming a cycle. The
+distribution takes the bucket's name and domain, and the bucket's policy takes
+the distribution's ARN. Terraform links a module's inputs and outputs one by
+one, so the bucket comes first, then the distribution, then the bucket's
+policy.
+
+**One `mirrors` map feeds both sides.** The distribution routes
+`/files/<key>/<folder>*` to each mirror's bucket. The function strips
+`/files/<key>` only under those same folders. `mirror_readers` hands each
+mirror's bucket the same folders to grant. The three can never disagree, and
+the module's tests check it. The rules for keys and folders are
+[`distribution`](https://registry.terraform.io/modules/Jaws-Platform/jaws-private-site/aws/latest/submodules/distribution)'s.
+
+## Usage
+
+```hcl
+provider "aws" {
+  region = "us-east-1" # the only supported region
+}
+
+module "user_pool" {
+  source  = "Jaws-Platform/jaws-private-site/aws//modules/user-pool"
+  version = "0.2.0" # x-release-please-version
+
+  name        = "acme-platform"
+  domain_name = "sign-in.example.com"
+  zone_id     = "Z0123456789ABCDEFGHIJ"
+
+  users  = { alice = { email = "user@example.com" } }
+  groups = { internal = ["alice"] }
+}
+
+module "private_site" {
+  source  = "Jaws-Platform/jaws-private-site/aws"
+  version = "0.2.0" # x-release-please-version
+
+  name_root   = "acme"
+  project     = "internal"
+  domain_name = "internal.example.com"
+  zone_id     = "Z0123456789ABCDEFGHIJ"
+
+  # The first admin is the role that applies this module: it must be listed.
+  admin_principal_arns  = ["arn:aws:iam::123456789012:role/acme-platform-apply"]
+  writer_principal_arns = ["arn:aws:iam::123456789012:role/acme-internal-sync"]
+
+  user_pool = {
+    id             = module.user_pool.user_pool_id
+    issuer         = module.user_pool.issuer
+    sign_in_domain = module.user_pool.sign_in_domain
+  }
+  group = "internal"
+
+  mirrors = {
+    paperwork = {
+      bucket_regional_domain_name = "acme-paperwork.s3.us-east-1.amazonaws.com"
+      folders                     = ["documents/formation/", "documents/compliance/"]
+    }
+  }
+}
+```
+
+[`examples/complete`](https://github.com/Jaws-Platform/terraform-aws-jaws-private-site/tree/main/examples/complete)
+is the same, as a configuration that validates.
+
+## What the caller must do
+
+- **Grant the distribution on each mirror's bucket.** This module can't change
+  the policy of a bucket it doesn't own. Each entry of `mirror_readers` is
+  exactly one element of jaws-foundation
+  [`private-bucket`](https://registry.terraform.io/modules/Jaws-Platform/jaws-foundation/aws/latest/submodules/private-bucket)'s
+  `cloudfront_readers`, so on the mirror's own bucket:
+
+  ```hcl
+  cloudfront_readers = [module.private_site.mirror_readers["paperwork"]]
+  ```
+
+  That grants CloudFront `s3:GetObject` under the folders and `s3:ListBucket`
+  within them, only for this distribution. Until it is granted, a signed-in
+  viewer gets S3's `403` on every mirror path. A bucket managed some other way
+  needs the same statements, as
+  [`distribution`](https://registry.terraform.io/modules/Jaws-Platform/jaws-private-site/aws/latest/submodules/distribution)
+  describes. The mirror's bucket must use SSE-S3, which an origin access control
+  reads with no key policy.
+- **List the role that applies this module among `admin_principal_arns`.** The
+  bucket's policy denies every other principal any change to the bucket's
+  configuration, the policy included. A role that isn't listed creates the
+  policy once and can't change it again. Give the IAM role's ARN, never an
+  `sts` session ARN, and for an Identity Center role, its full ARN with the
+  path.
+- **Plan and apply in one job.** `archive_file` writes the function's zip when
+  Terraform reads it, to
+  `.terraform/sign-in-function/<name_root>-<project>-sign-in.zip` under the
+  root module's directory, and the apply uploads it from there. That is during
+  plan whenever every input is known, so on every plan after the first (the
+  first doesn't know the app client's ID yet). A plan saved by one CI job and
+  applied by another, on a fresh checkout, has no zip to upload.
+- **Configure the AWS provider in `us-east-1`.** Every module has a
+  precondition that fails the plan in any other region.
+- **Put the site's users in `group`**, through `user-pool`'s `groups`. A user
+  with a valid sign-in who isn't in the group is refused.
+
+## No error page
+
+The distribution has no custom error page, and the site's `/404.html`, if it
+has one, is not used. CloudFront fetches a custom error page without running
+the viewer-request function, so the page would be served without a sign-in. A
+missing object returns S3's own `403 AccessDenied`. A site that wants a
+friendly not-found page renders it in its own pages, client-side.
+
+The paths `/files/<key>/<folder>…` of the granted folders belong to the
+mirrors. Keep the site's own files out of them.
+
+## Giving a site up
+
+Removing the module plans to destroy everything it made, and that plan fails on
+the bucket:
+
+- The bucket has a hard-coded `prevent_destroy`. Either take the whole
+  `site-bucket` out of state
+  (`terraform state rm 'module.private_site.module.site_bucket'`), then empty
+  and delete the bucket by hand; or empty the bucket first, so that losing its
+  policy exposes nothing, take only the bucket out of state, and let the apply
+  remove the rest. See
+  [`site-bucket`](https://registry.terraform.io/modules/Jaws-Platform/jaws-private-site/aws/latest/submodules/site-bucket).
+- Lambda deletes the function only after CloudFront has deleted its replicas,
+  typically a few hours after the distribution is gone. The first apply fails
+  on it, and a later one finishes. See
+  [`sign-in-function`](https://registry.terraform.io/modules/Jaws-Platform/jaws-private-site/aws/latest/submodules/sign-in-function).
 
 ## Contributing
 
@@ -57,6 +201,8 @@ Coding agents start with [AGENTS.md](https://github.com/Jaws-Platform/terraform-
 | Name | Version |
 | ---- | ------- |
 | terraform | >= 1.11 |
+| archive | ~> 2.0 |
+| aws | ~> 6.0 |
 
 ## Providers
 
@@ -64,7 +210,11 @@ No providers.
 
 ## Modules
 
-No modules.
+| Name | Source | Version |
+| ---- | ------ | ------- |
+| distribution | ./modules/distribution | n/a |
+| sign\_in\_function | ./modules/sign-in-function | n/a |
+| site\_bucket | ./modules/site-bucket | n/a |
 
 ## Resources
 
@@ -72,11 +222,31 @@ No resources.
 
 ## Inputs
 
-No inputs.
+| Name | Description | Type | Default | Required |
+| ---- | ----------- | ---- | ------- | :------: |
+| admin\_principal\_arns | Principals that may do anything with the site's bucket: read every object, write anywhere and change the bucket's configuration. **The role that applies this module must be one of them**, or it can't change the bucket's policy again. Exact IAM user or role ARNs (see `site-bucket`). | `list(string)` | n/a | yes |
+| domain\_name | FQDN the site is served on, for example `internal.example.com`. It gets an ACM certificate and alias records, and the app client's callback is `https://<domain_name>/_auth/callback`. | `string` | n/a | yes |
+| group | The user pool group whose members may read the site, in kebab-case: one of `user-pool`'s `group_names`. A user outside it is refused even with a valid sign-in. | `string` | n/a | yes |
+| name\_root | Prefix of every name, in kebab-case, for example `acme`: usually the organisation's name, so that the bucket's name is unique among all S3 buckets. The bucket is `<name_root>-<project>`, and the function, its role and its app client are `<name_root>-<project>-sign-in`. | `string` | n/a | yes |
+| project | Project name in kebab-case, for example `internal`. The bucket is `<name_root>-<project>`. | `string` | n/a | yes |
+| user\_pool | The Cognito user pool the site signs in against, in `us-east-1`: the `user_pool_id`, `issuer` and `sign_in_domain` outputs of `user-pool`. | <pre>object({<br/>    id             = string<br/>    issuer         = string<br/>    sign_in_domain = string<br/>  })</pre> | n/a | yes |
+| writer\_principal\_arns | Principals that may write the site under `prod/`, typically the role the site's sync job assumes. Exact IAM user or role ARNs (see `site-bucket`). | `list(string)` | n/a | yes |
+| zone\_id | Route 53 hosted zone ID that contains `domain_name`: the certificate's validation record and the site's alias records are created in it. | `string` | n/a | yes |
+| id\_token\_minutes | How long an ID token (and an access token) lasts, in minutes: 5 to 1440, and at most `refresh_token_hours` × 60. A user removed from the pool or the group keeps access until theirs expires. | `number` | `60` | no |
+| mirrors | Other private buckets whose granted folders the site serves, keyed by the mirror's project key (kebab-case). Each folder is a key prefix ending in `/`, for example `documents/formation/`, served at `/files/<key>/<folder>`. The same map feeds the distribution's routes and the sign-in function's configuration, so the two always agree. Each mirror's bucket must grant the distribution those folders: see the `mirror_readers` output. The rules for keys and folders are `distribution`'s. | <pre>map(object({<br/>    bucket_regional_domain_name = string<br/>    folders                     = list(string)<br/>  }))</pre> | `{}` | no |
+| refresh\_token\_hours | How long a refresh token lasts, in hours: 1 to 87600. The session cookies last 12 hours whatever this is. | `number` | `12` | no |
 
 ## Outputs
 
-No outputs.
+| Name | Description |
+| ---- | ----------- |
+| bucket\_name | Name of the site's bucket, `<name_root>-<project>`. The site's sync job writes under its `prod/`. |
+| client\_id | ID of the site's Cognito app client (public, authorization code grant with PKCE). |
+| distribution\_arn | CloudFront distribution ARN: the `AWS:SourceArn` that the site's and each mirror's bucket policy name as their reader. |
+| distribution\_id | CloudFront distribution ID (use for `aws cloudfront create-invalidation`). |
+| function\_qualified\_arn | ARN of the sign-in function's published version, which the distribution runs on viewer request. |
+| mirror\_readers | One entry per mirror, keyed like `mirrors`: what that mirror's bucket must grant this site. Each entry is exactly one element of jaws-foundation `private-bucket`'s `cloudfront_readers`, `{ distribution_arn, prefixes }`, with the mirror's folders as `prefixes`. |
+| url | URL of the site (`https://<domain_name>`). |
 <!-- END_TF_DOCS -->
 
 ## License
