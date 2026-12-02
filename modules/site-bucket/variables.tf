@@ -24,7 +24,7 @@ variable "name_root" {
 }
 
 variable "admin_principal_arns" {
-  description = "Principals that may do anything with the bucket: read every object, write anywhere and change the bucket's configuration, for example the admin user and the role that applies this bucket. Each is an exact IAM or STS ARN without wildcards. Being listed grants nothing by itself; the principal's own IAM policies still decide what it can do."
+  description = "Principals that may do anything with the bucket: read every object, write anywhere and change the bucket's configuration, for example the admin user and the role that applies this bucket. Each is an exact IAM user or role ARN, with no wildcards or policy variables. Being listed grants nothing by itself; the principal's own IAM policies still decide what it can do."
   type        = list(string)
 
   validation {
@@ -33,13 +33,13 @@ variable "admin_principal_arns" {
   }
 
   validation {
-    condition     = alltrue([for a in var.admin_principal_arns : can(regex("^arn:aws:(iam::[0-9]{12}:(root|user/[^*?]+|role/[^*?]+)|sts::[0-9]{12}:assumed-role/[^*?/]+/[^*?]+)$", a))])
-    error_message = "every admin principal must be an exact IAM or STS ARN without wildcards (e.g. `arn:aws:iam::123456789012:user/admin`)."
+    condition     = alltrue([for a in var.admin_principal_arns : can(regex("^arn:aws:iam::[0-9]{12}:(user|role)/[A-Za-z0-9+=,.@_/-]+$", a))])
+    error_message = "every admin principal is invalid: pass IAM user or role ARNs (for an SSO session, the role ARN arn:aws:iam::<account>:role/aws-reserved/sso.amazonaws.com/... or its name without the path, not the sts assumed-role ARN): aws:PrincipalArn holds the role ARN. No wildcards or policy variables (e.g. `arn:aws:iam::123456789012:user/admin`)."
   }
 }
 
 variable "writer_principal_arns" {
-  description = "Principals that may write under `prod/`, typically the role the site's sync job assumes. Admins may write there too. Each is an exact IAM or STS ARN without wildcards."
+  description = "Principals that may write under `prod/`, typically the role the site's sync job assumes. Admins may write there too. Each is an exact IAM user or role ARN, with no wildcards or policy variables."
   type        = list(string)
 
   validation {
@@ -48,8 +48,8 @@ variable "writer_principal_arns" {
   }
 
   validation {
-    condition     = alltrue([for a in var.writer_principal_arns : can(regex("^arn:aws:(iam::[0-9]{12}:(root|user/[^*?]+|role/[^*?]+)|sts::[0-9]{12}:assumed-role/[^*?/]+/[^*?]+)$", a))])
-    error_message = "every writer principal must be an exact IAM or STS ARN without wildcards (e.g. `arn:aws:iam::123456789012:role/acme-internal-sync`)."
+    condition     = alltrue([for a in var.writer_principal_arns : can(regex("^arn:aws:iam::[0-9]{12}:(user|role)/[A-Za-z0-9+=,.@_/-]+$", a))])
+    error_message = "every writer principal is invalid: pass IAM user or role ARNs (for an SSO session, the role ARN arn:aws:iam::<account>:role/aws-reserved/sso.amazonaws.com/... or its name without the path, not the sts assumed-role ARN): aws:PrincipalArn holds the role ARN. No wildcards or policy variables (e.g. `arn:aws:iam::123456789012:role/acme-internal-sync`)."
   }
 }
 

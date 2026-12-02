@@ -99,6 +99,10 @@ locals {
     "s3:DeleteObject*",
     "s3:RestoreObject",
     "s3:AbortMultipartUpload",
+    "s3:ReplicateObject",
+    "s3:ReplicateDelete",
+    "s3:ReplicateTags",
+    "s3:ObjectOwnerOverrideToBucketOwner",
   ]
 
   # Bucket configuration, including the bucket policy itself. Without this,

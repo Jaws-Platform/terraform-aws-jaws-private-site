@@ -150,6 +150,7 @@ run "policy" {
       for s in jsondecode(aws_s3_bucket_policy.this.policy).Statement :
       s.Sid == "DenyWritesOutsideProd" && s.Effect == "Deny" && s.Principal == "*"
       && jsonencode(s.NotResource) == jsonencode(["arn:aws:s3:::acme-internal/prod/*"])
+      && contains(s.Action, "s3:ReplicateObject")
       && jsonencode(s.Condition.ArnNotEquals["aws:PrincipalArn"]) == jsonencode(var.admin_principal_arns)
     ])
     error_message = "outside prod/ only admins may write"
@@ -240,6 +241,36 @@ run "rejects_a_wildcard_principal" {
   }
 
   expect_failures = [var.writer_principal_arns]
+}
+
+run "rejects_a_wildcard_admin" {
+  command = plan
+
+  variables {
+    admin_principal_arns = ["arn:aws:iam::123456789012:role/*"]
+  }
+
+  expect_failures = [var.admin_principal_arns]
+}
+
+run "rejects_a_policy_variable" {
+  command = plan
+
+  variables {
+    admin_principal_arns = ["arn:aws:iam::123456789012:user/$${aws:username}"]
+  }
+
+  expect_failures = [var.admin_principal_arns]
+}
+
+run "rejects_an_sts_session_arn" {
+  command = plan
+
+  variables {
+    admin_principal_arns = ["arn:aws:sts::123456789012:assumed-role/admin/session"]
+  }
+
+  expect_failures = [var.admin_principal_arns]
 }
 
 run "rejects_a_wildcard_distribution" {

@@ -111,11 +111,11 @@ No modules.
 
 | Name | Description | Type | Default | Required |
 | ---- | ----------- | ---- | ------- | :------: |
-| admin\_principal\_arns | Principals that may do anything with the bucket: read every object, write anywhere and change the bucket's configuration, for example the admin user and the role that applies this bucket. Each is an exact IAM or STS ARN without wildcards. Being listed grants nothing by itself; the principal's own IAM policies still decide what it can do. | `list(string)` | n/a | yes |
+| admin\_principal\_arns | Principals that may do anything with the bucket: read every object, write anywhere and change the bucket's configuration, for example the admin user and the role that applies this bucket. Each is an exact IAM user or role ARN, with no wildcards or policy variables. Being listed grants nothing by itself; the principal's own IAM policies still decide what it can do. | `list(string)` | n/a | yes |
 | name\_root | Prefix of the bucket name, in kebab-case, for example `acme`: usually the organisation's name, so that the name is unique among all S3 buckets. The bucket is named `<name_root>-<project>`. | `string` | n/a | yes |
 | project | Project name in kebab-case. The bucket is named `<name_root>-<project>`. | `string` | n/a | yes |
 | reader\_distribution\_arns | ARNs of the CloudFront distributions that may read `prod/` (the site's distribution). Each looks like `arn:aws:cloudfront::<account id>:distribution/<id>`. | `list(string)` | n/a | yes |
-| writer\_principal\_arns | Principals that may write under `prod/`, typically the role the site's sync job assumes. Admins may write there too. Each is an exact IAM or STS ARN without wildcards. | `list(string)` | n/a | yes |
+| writer\_principal\_arns | Principals that may write under `prod/`, typically the role the site's sync job assumes. Admins may write there too. Each is an exact IAM user or role ARN, with no wildcards or policy variables. | `list(string)` | n/a | yes |
 
 ## Outputs
 
