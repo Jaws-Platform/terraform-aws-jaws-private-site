@@ -50,7 +50,7 @@ variable "viewer_request_lambda_arn" {
 
 variable "mirrors" {
   description = <<-EOT
-    Other private buckets whose granted folders the site serves, keyed by the mirror's project key (kebab-case). Each folder is a key prefix of the mirror's bucket ending in `/`, for example `documents/formation/`, and is served at `/files/<key>/<folder>`. Only those folders are routed to the mirror: every other path under `/files/<key>/` falls to the site. At most 24 folders in total, CloudFront's default quota of 25 cache behaviors less the site's.
+    Other private buckets whose granted folders the site serves, keyed by the mirror's project key (kebab-case). Each folder is a key prefix of the mirror's bucket ending in `/`, for example `documents/formation/`, and is served at `/files/<key>/<folder>`. Only those folders are routed to the mirror: every other path under `/files/<key>/` falls to the site. This module serves at most 24 folders in total, across every mirror.
   EOT
   type = map(object({
     bucket_regional_domain_name = string
@@ -78,18 +78,19 @@ variable "mirrors" {
   }
 
   # Folder names become CloudFront path patterns, in which * and ? are
-  # wildcards, so only literal path characters are allowed: a pattern can never
-  # match more than the folder.
+  # wildcards, and jaws-foundation's cloudfront_readers grants the same
+  # folders. Letters, digits, `.`, `_` and `-` are the one set both accept, and
+  # none of them is a wildcard: a pattern can never match more than the folder.
   validation {
     condition = alltrue(flatten([
       for mirror in values(var.mirrors) : [
         for folder in mirror.folders :
-        can(regex("^([A-Za-z0-9._~@:+$-]+/)+$", folder))
+        can(regex("^([A-Za-z0-9._-]+/)+$", folder))
         && !contains(split("/", folder), "..")
         && !contains(split("/", folder), ".")
       ]
     ]))
-    error_message = "Each folder must be a key prefix ending in `/`, for example `documents/formation/`: not the bucket's root, no leading `/`, no empty, `.` or `..` segment, and only letters, digits and `._~@:+$-` (no `*` or `?`, which CloudFront treats as wildcards)."
+    error_message = "Each folder must be a key prefix ending in `/`, for example `documents/formation/`: not the bucket's root, no leading `/`, no empty, `.` or `..` segment, and only ASCII letters, digits, `.`, `_` and `-` in each segment (so no `*` or `?`, which CloudFront treats as wildcards, and no spaces or other punctuation)."
   }
 
   validation {
@@ -105,6 +106,6 @@ variable "mirrors" {
 
   validation {
     condition     = length(flatten([for mirror in values(var.mirrors) : mirror.folders])) <= 24
-    error_message = "A distribution has at most 25 cache behaviors by default: one for the site and 24 for mirror folders."
+    error_message = "This module serves at most 24 mirror folders per distribution."
   }
 }

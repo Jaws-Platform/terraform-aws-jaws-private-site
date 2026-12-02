@@ -29,11 +29,12 @@ locals {
   # A constant: no mirror's origin ID (s3-mirror-<key>) can equal it.
   site_origin_id = "s3-site"
 
-  # OAC names are unique per account and at most 64 characters. The site's has
-  # a slash, which no mirror's can, so none of them collide.
+  # OAC names are unique per account and at most 64 characters. Neither a
+  # bucket name nor a mirror key can contain `/`, so `<bucket>/prod` and
+  # `<bucket>/files/<key>` never collide, within a site or across sites.
   site_oac_name = "${var.bucket_name}${local.origin_path}"
   mirror_oac_names = {
-    for key in keys(var.mirrors) : key => "${var.bucket_name}-${key}"
+    for key in keys(var.mirrors) : key => "${var.bucket_name}/files/${key}"
   }
 
   # Each mirror is served under its own prefix, which the edge function strips
@@ -130,7 +131,7 @@ resource "aws_cloudfront_origin_access_control" "mirror" {
   lifecycle {
     precondition {
       condition     = length(local.mirror_oac_names[each.key]) <= 64
-      error_message = "Mirror ${each.key}'s origin access control would be named `${local.mirror_oac_names[each.key]}`, over CloudFront's 64 characters: shorten the mirror's key or bucket_name."
+      error_message = "Mirror ${each.key}'s origin access control would be named `${local.mirror_oac_names[each.key]}`, over CloudFront's 64 characters: shorten the mirror's key or bucket_name (their lengths plus 7 must be at most 64)."
     }
   }
 }
@@ -250,7 +251,7 @@ resource "aws_cloudfront_distribution" "this" {
   }
 
   # Every path that no mirror behavior matches, including /files/<key>/
-  # outside the granted folders, comes here and gets the site's 404.
+  # outside the granted folders, comes here, to the site's bucket under prod/.
   default_cache_behavior {
     target_origin_id       = local.site_origin_id
     viewer_protocol_policy = "redirect-to-https"
@@ -269,8 +270,8 @@ resource "aws_cloudfront_distribution" "this" {
   }
 
   # One behavior per granted folder, sorted by pattern so the plan is stable.
-  # Nothing is cached, errors included (below), so a replaced or just-uploaded
-  # document and a folder listing are never served stale.
+  # CachingDisabled caches nothing, errors included, so a replaced or
+  # just-uploaded document and a folder listing are never served stale.
   dynamic "ordered_cache_behavior" {
     for_each = [for pattern in sort(keys(local.mirror_behaviors)) : {
       path_pattern = pattern
@@ -297,24 +298,9 @@ resource "aws_cloudfront_distribution" "this" {
     }
   }
 
-  # S3 answers 403 (not 404) for a missing key when the reader may not list
-  # where it would be, so both map to the site's 404 page. Errors are never
-  # cached: a just-uploaded document must not stay a 404, and every folder
-  # listing reaches the origin as `/`, so one listing's cached error would be
-  # served for another.
-  custom_error_response {
-    error_code            = 403
-    response_code         = 404
-    response_page_path    = "/404.html"
-    error_caching_min_ttl = 0
-  }
-
-  custom_error_response {
-    error_code            = 404
-    response_code         = 404
-    response_page_path    = "/404.html"
-    error_caching_min_ttl = 0
-  }
+  # No custom_error_response: CloudFront fetches a custom error page without
+  # running the viewer-request function, so the page would be served to anyone.
+  # A missing object returns S3's own error instead.
 
   restrictions {
     geo_restriction {

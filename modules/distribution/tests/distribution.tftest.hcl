@@ -160,19 +160,11 @@ run "distribution_settings" {
     error_message = "the distribution must have no default root object: it would break folder listings"
   }
 
+  # CloudFront fetches a custom error page without running the viewer-request
+  # function, so any error page would be served without the sign-in.
   assert {
-    condition = alltrue([
-      for e in aws_cloudfront_distribution.this.custom_error_response :
-      e.response_page_path == "/404.html" && e.response_code == 404
-    ]) && toset([for e in aws_cloudfront_distribution.this.custom_error_response : e.error_code]) == toset([403, 404])
-    error_message = "403 and 404 must both serve /404.html with status 404"
-  }
-
-  assert {
-    condition = length(aws_cloudfront_distribution.this.custom_error_response) == 2 && alltrue([
-      for e in aws_cloudfront_distribution.this.custom_error_response : e.error_caching_min_ttl == 0
-    ])
-    error_message = "errors must never be cached: a just-uploaded document would stay a 404, and listings share the path / at the origin"
+    condition     = length(aws_cloudfront_distribution.this.custom_error_response) == 0
+    error_message = "the distribution must have no custom error page: CloudFront would serve it without the sign-in"
   }
 
   assert {
@@ -225,8 +217,8 @@ run "origin_access_controls" {
   }
 
   assert {
-    condition     = aws_cloudfront_origin_access_control.mirror["paperwork"].name == "acme-internal-paperwork"
-    error_message = "a mirror's OAC must be named <bucket_name>-<key> (got ${aws_cloudfront_origin_access_control.mirror["paperwork"].name})"
+    condition     = aws_cloudfront_origin_access_control.mirror["paperwork"].name == "acme-internal/files/paperwork"
+    error_message = "a mirror's OAC must be named <bucket_name>/files/<key>, which no other site's or mirror's can equal (got ${aws_cloudfront_origin_access_control.mirror["paperwork"].name})"
   }
 
   assert {
@@ -367,6 +359,66 @@ run "only_granted_folders_route_to_a_mirror" {
   assert {
     condition     = length(aws_cloudfront_distribution.this.ordered_cache_behavior) == length(var.mirrors.paperwork.folders)
     error_message = "there must be exactly one behavior per granted folder"
+  }
+}
+
+run "each_mirror_routes_to_its_own_bucket" {
+  command = plan
+
+  override_resource {
+    target          = aws_cloudfront_origin_access_control.mirror["archive"]
+    override_during = plan
+    values = {
+      id = "E0ARCHIVE00000"
+    }
+  }
+
+  # Two mirrors granting the same folder name: a cross-wired behavior would
+  # serve one bucket's documents under the other's prefix.
+  variables {
+    mirrors = {
+      paperwork = {
+        bucket_regional_domain_name = "acme-paperwork.s3.us-east-1.amazonaws.com"
+        folders                     = ["documents/formation/"]
+      }
+      archive = {
+        bucket_regional_domain_name = "acme-archive.s3.us-east-1.amazonaws.com"
+        folders                     = ["documents/formation/"]
+      }
+    }
+  }
+
+  assert {
+    condition = [for b in aws_cloudfront_distribution.this.ordered_cache_behavior : b.path_pattern] == [
+      "/files/archive/documents/formation/*",
+      "/files/paperwork/documents/formation/*",
+    ]
+    error_message = "each mirror must have its own behavior for the folder, under its own prefix, sorted by pattern"
+  }
+
+  assert {
+    condition = length(aws_cloudfront_distribution.this.ordered_cache_behavior) == 2 && alltrue([
+      for b in aws_cloudfront_distribution.this.ordered_cache_behavior :
+      b.target_origin_id == "s3-mirror-${split("/", b.path_pattern)[2]}"
+    ])
+    error_message = "each mirror behavior must target its own mirror's origin"
+  }
+
+  assert {
+    condition = (
+      aws_cloudfront_origin_access_control.mirror["paperwork"].name == "acme-internal/files/paperwork"
+      && aws_cloudfront_origin_access_control.mirror["archive"].name == "acme-internal/files/archive"
+    )
+    error_message = "each mirror must have its own OAC, named <bucket_name>/files/<key>"
+  }
+
+  assert {
+    condition = alltrue([
+      for k, m in var.mirrors :
+      one([for o in aws_cloudfront_distribution.this.origin : o.domain_name if o.origin_id == "s3-mirror-${k}"]) == m.bucket_regional_domain_name
+      && one([for o in aws_cloudfront_distribution.this.origin : o.origin_access_control_id if o.origin_id == "s3-mirror-${k}"]) == aws_cloudfront_origin_access_control.mirror[k].id
+    ])
+    error_message = "each mirror origin must be its own bucket, read through its own OAC"
   }
 }
 
@@ -542,16 +594,15 @@ run "accepts_twenty_four_folders" {
 
   assert {
     condition     = length(aws_cloudfront_distribution.this.ordered_cache_behavior) == 24
-    error_message = "24 granted folders, the quota's limit, must plan"
+    error_message = "24 granted folders, the module's cap, must plan"
   }
 }
 
 run "rejects_too_many_folders" {
   command = plan
 
-  # Every other rule holds, so the quota is what fails, with
-  # "A distribution has at most 25 cache behaviors by default: one for the
-  # site and 24 for mirror folders."
+  # Every other rule holds, so the cap is what fails, with
+  # "This module serves at most 24 mirror folders per distribution."
   variables {
     mirrors = {
       paperwork = {
@@ -673,6 +724,68 @@ run "rejects_a_wildcard_folder" {
   expect_failures = [var.mirrors]
 }
 
+run "rejects_a_question_mark_folder" {
+  command = plan
+
+  variables {
+    mirrors = {
+      paperwork = {
+        bucket_regional_domain_name = "acme-paperwork.s3.us-east-1.amazonaws.com"
+        folders                     = ["documents/form?tion/"]
+      }
+    }
+  }
+
+  expect_failures = [var.mirrors]
+}
+
+run "rejects_a_current_folder_segment" {
+  command = plan
+
+  variables {
+    mirrors = {
+      paperwork = {
+        bucket_regional_domain_name = "acme-paperwork.s3.us-east-1.amazonaws.com"
+        folders                     = ["documents/./"]
+      }
+    }
+  }
+
+  expect_failures = [var.mirrors]
+}
+
+run "rejects_a_wildcard_mirror_key" {
+  command = plan
+
+  variables {
+    mirrors = {
+      "*" = {
+        bucket_regional_domain_name = "acme-paperwork.s3.us-east-1.amazonaws.com"
+        folders                     = ["documents/formation/"]
+      }
+    }
+  }
+
+  expect_failures = [var.mirrors]
+}
+
+run "rejects_punctuation_outside_the_folder_set" {
+  command = plan
+
+  # Only letters, digits, `.`, `_` and `-`: `+` is ambiguous in S3 paths, and
+  # jaws-foundation's cloudfront_readers accepts nothing wider.
+  variables {
+    mirrors = {
+      paperwork = {
+        bucket_regional_domain_name = "acme-paperwork.s3.us-east-1.amazonaws.com"
+        folders                     = ["documents/tax+returns/"]
+      }
+    }
+  }
+
+  expect_failures = [var.mirrors]
+}
+
 run "rejects_overlapping_folders" {
   command = plan
 
@@ -748,19 +861,36 @@ run "rejects_a_bad_mirror_domain" {
   expect_failures = [var.mirrors]
 }
 
-run "rejects_a_long_mirror_access_control_name" {
+run "accepts_a_sixty_four_character_access_control_name" {
   command = plan
 
-  # 50 + 1 + 15 = 66 characters, over the OAC name's 64.
+  # 50 + len("/files/") 7 + len("archive") 7 = 64 characters, the OAC name's
+  # limit.
   variables {
     bucket_name                 = "acme-a-bucket-name-of-exactly-fifty-characters-xyz"
     bucket_regional_domain_name = "acme-a-bucket-name-of-exactly-fifty-characters-xyz.s3.us-east-1.amazonaws.com"
     mirrors = {
-      paperwork-scans = {
-        bucket_regional_domain_name = "acme-paperwork.s3.us-east-1.amazonaws.com"
+      archive = {
+        bucket_regional_domain_name = "acme-archive.s3.us-east-1.amazonaws.com"
         folders                     = ["documents/formation/"]
       }
     }
+  }
+
+  assert {
+    condition     = length(aws_cloudfront_origin_access_control.mirror["archive"].name) == 64
+    error_message = "a mirror OAC name of exactly 64 characters must plan"
+  }
+}
+
+run "rejects_a_long_mirror_access_control_name" {
+  command = plan
+
+  # 50 + len("/files/") 7 + len("paperwork") 9 = 66 characters, over the OAC
+  # name's 64.
+  variables {
+    bucket_name                 = "acme-a-bucket-name-of-exactly-fifty-characters-xyz"
+    bucket_regional_domain_name = "acme-a-bucket-name-of-exactly-fifty-characters-xyz.s3.us-east-1.amazonaws.com"
   }
 
   expect_failures = [aws_cloudfront_origin_access_control.mirror]

@@ -2,9 +2,11 @@
 
 Part of [`Jaws-Platform/jaws-private-site/aws`](https://registry.terraform.io/modules/Jaws-Platform/jaws-private-site/aws/latest) · [Registry](https://registry.terraform.io/modules/Jaws-Platform/jaws-private-site/aws/latest/submodules/distribution) · [Source](https://github.com/Jaws-Platform/terraform-aws-jaws-private-site/tree/main/modules/distribution)
 
-Serves a private static site through CloudFront, with every request checked by
-a Lambda@Edge sign-in function before anything is served. The site comes from
-the `prod/` prefix of its bucket. Folders of other private buckets, called
+Serves a private static site through CloudFront. A Lambda@Edge sign-in function
+checks every request on viewer request, and nothing from the site's bucket or a
+mirror's is served without a valid sign-in. There is no custom error page, which
+CloudFront would serve without running the function. The site comes from the
+`prod/` prefix of its bucket. Folders of other private buckets, called
 mirrors, can be served beside it, a granted folder at a time, under
 `/files/<key>/<folder>`.
 
@@ -12,8 +14,10 @@ mirrors, can be served beside it, a granted folder at a time, under
 
 - An ACM certificate for `domain_name`, validated through Route 53 DNS.
 - An origin access control (OAC) for the site's bucket, `<bucket_name>/prod`,
-  and one for each mirror's bucket, `<bucket_name>-<key>`. A plan whose OAC
-  name would exceed CloudFront's 64 characters fails with a message naming it.
+  and one for each mirror's bucket, `<bucket_name>/files/<key>`. Neither a
+  bucket name nor a key can contain `/`, so no two OAC names collide, within a
+  site or across sites. A plan whose OAC name would exceed CloudFront's 64
+  characters fails with a message naming it.
 - A response headers policy, `<bucket_name>-private`, on every behavior (see
   Response headers, below).
 - With at least one mirror, an origin request policy, `<bucket_name>-listing`,
@@ -28,9 +32,8 @@ mirrors, can be served beside it, a granted folder at a time, under
     and IPv6, on `PriceClass_100`
   - has no default root object: the edge function serves `/index.html` for
     `/` (see below)
-  - serves `/404.html` with status 404 for a missing object. S3 answers 403
-    for a missing key when the reader can't list where it would be, so 403
-    and 404 both map to it. Errors are never cached.
+  - has no custom error page (see No error page, below): a missing object
+    returns S3's own error
 - Route 53 `A` and `AAAA` alias records for `domain_name`.
 
 Everything runs in `us-east-1`; the module has a precondition that fails the
@@ -61,6 +64,19 @@ CloudFront requires. An unqualified ARN and `$LATEST` are refused.
 [`sign-in-function`](https://registry.terraform.io/modules/Jaws-Platform/jaws-private-site/aws/latest/submodules/sign-in-function)
 publishes one.
 
+## No error page
+
+The distribution has no `custom_error_response`. CloudFront fetches a custom
+error page without running the viewer-request function, so a page such as
+`/404.html` would be served without the sign-in check: on a request CloudFront
+refuses itself, such as a `POST` from someone who isn't signed in, and on any
+403 or 404 from an origin.
+
+So a missing object returns S3's own error. The site's bucket answers `403
+AccessDenied` for a key it doesn't hold, because the distribution may not list
+it. A site that wants a friendly not-found page must handle it in its own pages,
+client-side.
+
 ## Mirrors
 
 Each entry of `mirrors` adds an origin for that bucket, with its own OAC and no
@@ -70,24 +86,26 @@ The behaviors are sorted by pattern, so the plan is stable.
 
 Only the granted folders are routed to a mirror. A request under
 `/files/<key>/` but outside every granted folder matches no mirror behavior: it
-falls to the default behavior and gets the site's 404. A folder is a key prefix
-ending in `/`, never the bucket's root, with no `.` or `..` segment, and with
-none of the characters CloudFront reads as wildcards (`*`, `?`). Two folders of
-one mirror may not overlap.
+falls to the default behavior, which looks for it in the site's bucket and gets
+S3's error. A folder is a key prefix ending in `/`, never the bucket's root,
+with no `.` or `..` segment. Each segment uses only ASCII letters, digits, `.`,
+`_` and `-`: the one set that both CloudFront path patterns and
+jaws-foundation's `cloudfront_readers` accept, with nothing CloudFront reads as
+a wildcard (`*`, `?`). Two folders of one mirror may not overlap.
 
 **The edge function must strip `/files/<key>/` from a mirror's paths.** The
 origin has no origin path, so what is left after the prefix is the object's
 key in the mirror's bucket. The `mirror_path_prefixes` output maps each key to
 its prefix, for the function's configuration.
 
-Nothing on a mirror behavior is cached, errors included: a replaced document is
-never served stale, a just-uploaded one never stays a 404, and since every
+Nothing on a mirror behavior is cached, errors included: the managed
+`CachingDisabled` policy caches no error status code. A replaced document is
+never served stale, a just-uploaded one never stays missing, and since every
 folder listing reaches the origin as `/`, no listing is ever answered with
 another's cached error.
 
-CloudFront allows 25 cache behaviors per distribution by default: one is the
-site's, which leaves 24 for mirror folders, across every mirror. A plan with
-more fails and says so.
+This module serves at most 24 mirror folders per distribution, across every
+mirror: a deliberate cap. A plan with more fails and says so.
 
 Each mirror's bucket policy must let this distribution read its granted folders:
 `s3:GetObject` on `<folder>*` and `s3:ListBucket` with an `s3:prefix` condition
@@ -108,9 +126,10 @@ policy's `s3:prefix` condition enforces.
 That is what the listing origin request policy is for. CloudFront forwards no
 query string to an origin unless a policy names it, so mirror behaviors forward
 exactly `list-type`, `prefix`, `delimiter` and `continuation-token`, with no
-headers and no cookies. The policy applies to every request of a mirror
-behavior, so the function decides which of those reach the origin, and drops
-them from a request that isn't a listing.
+headers and no cookies. The policy applies to every request on a mirror
+behavior. The edge function clears the query string on the mirror file requests
+it recognises, and anything else on a mirror behavior still meets the bucket
+policy's folder grants.
 
 ## Response headers
 
@@ -206,7 +225,7 @@ No modules.
 | domain\_name | FQDN the site is served on, for example `internal.example.com`. An ACM certificate is issued for exactly this name. | `string` | n/a | yes |
 | viewer\_request\_lambda\_arn | Version-qualified ARN of the Lambda@Edge sign-in function (output of `sign-in-function`), run on viewer request for every behavior. It must be a published version in `us-east-1`: CloudFront refuses `$LATEST` and unqualified ARNs. | `string` | n/a | yes |
 | zone\_id | Route 53 hosted zone ID that contains `domain_name`. Validation and alias records are created in it. | `string` | n/a | yes |
-| mirrors | Other private buckets whose granted folders the site serves, keyed by the mirror's project key (kebab-case). Each folder is a key prefix of the mirror's bucket ending in `/`, for example `documents/formation/`, and is served at `/files/<key>/<folder>`. Only those folders are routed to the mirror: every other path under `/files/<key>/` falls to the site. At most 24 folders in total, CloudFront's default quota of 25 cache behaviors less the site's. | <pre>map(object({<br/>    bucket_regional_domain_name = string<br/>    folders                     = list(string)<br/>  }))</pre> | `{}` | no |
+| mirrors | Other private buckets whose granted folders the site serves, keyed by the mirror's project key (kebab-case). Each folder is a key prefix of the mirror's bucket ending in `/`, for example `documents/formation/`, and is served at `/files/<key>/<folder>`. Only those folders are routed to the mirror: every other path under `/files/<key>/` falls to the site. This module serves at most 24 folders in total, across every mirror. | <pre>map(object({<br/>    bucket_regional_domain_name = string<br/>    folders                     = list(string)<br/>  }))</pre> | `{}` | no |
 
 ## Outputs
 
