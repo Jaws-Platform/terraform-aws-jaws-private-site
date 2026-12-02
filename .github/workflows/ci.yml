@@ -82,6 +82,22 @@ jobs:
       - name: Unit test the local rule and check the fixture messages
         run: npm test
 
+  # The Lambda@Edge function's JavaScript. It has no dependencies, so there is
+  # nothing to install. The quoted glob is expanded by node: on Node 24, a
+  # directory argument is run as a module, not searched for tests.
+  sign-in-function:
+    name: sign-in-function
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Test the edge function
+        run: node --test "modules/sign-in-function/function/*.test.mjs"
+
   fmt:
     name: fmt
     runs-on: ubuntu-latest

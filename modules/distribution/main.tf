@@ -192,8 +192,9 @@ resource "aws_cloudfront_response_headers_policy" "private" {
 }
 
 # A listing is a request the edge function rewrites to the mirror bucket's
-# root, `/?list-type=2&prefix=<folder>&delimiter=/`, which the OAC signs as
-# ListObjectsV2. These are the only query strings S3 needs for it.
+# root, `/?list-type=2&prefix=<folder>` with any `continuation-token`, which the
+# OAC signs as ListObjectsV2. Listings are recursive, so the function sends no
+# `delimiter`; it builds the query itself, so no viewer's query reaches S3.
 resource "aws_cloudfront_origin_request_policy" "listing" {
   count = length(var.mirrors) > 0 ? 1 : 0
 
