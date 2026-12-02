@@ -4,18 +4,15 @@
 # a module's inputs and outputs one by one, not the module as a whole. The
 # distribution takes the bucket's name and domain, which the bucket itself
 # gives, and the bucket's policy takes the distribution's ARN.
+#
+# One `mirrors` map feeds both the function and the distribution, so the
+# folders the function serves from a mirror are always the folders the
+# distribution routes to it.
 
 locals {
-  # The values one module takes from another. They are locals so that the
-  # tests can check the wiring: terraform test can't read a nested module's
-  # resources.
-  bucket_readers            = [module.distribution.distribution_arn]
+  # The distribution has no output for the function it runs, so the tests
+  # check the wiring through this value.
   viewer_request_lambda_arn = module.sign_in_function.qualified_arn
-
-  # One map feeds both the function and the distribution, so the folders the
-  # function serves from a mirror are always the folders the distribution
-  # routes to it.
-  function_mirrors = tomap({ for key, mirror in var.mirrors : key => mirror.folders })
 }
 
 module "site_bucket" {
@@ -26,7 +23,7 @@ module "site_bucket" {
 
   admin_principal_arns     = var.admin_principal_arns
   writer_principal_arns    = var.writer_principal_arns
-  reader_distribution_arns = local.bucket_readers
+  reader_distribution_arns = [module.distribution.distribution_arn]
 }
 
 module "sign_in_function" {
@@ -40,7 +37,7 @@ module "sign_in_function" {
 
   site_domain = var.domain_name
   group       = var.group
-  mirrors     = local.function_mirrors
+  mirrors     = tomap({ for key, mirror in var.mirrors : key => mirror.folders })
 
   id_token_minutes    = var.id_token_minutes
   refresh_token_hours = var.refresh_token_hours

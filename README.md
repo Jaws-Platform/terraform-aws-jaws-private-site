@@ -70,8 +70,10 @@ policy.
 **One `mirrors` map feeds both sides.** The distribution routes
 `/files/<key>/<folder>*` to each mirror's bucket. The function strips
 `/files/<key>` only under those same folders. `mirror_readers` hands each
-mirror's bucket the same folders to grant. The three can never disagree, and
-the module's tests check it. The rules for keys and folders are
+mirror's bucket the same folders to grant. The three can't disagree: the
+module's tests check that the distribution's `mirror_path_patterns`, the
+patterns built from the function's configured folders, and those built from
+`mirror_readers`' prefixes are the same list. The rules for keys and folders are
 [`distribution`](https://registry.terraform.io/modules/Jaws-Platform/jaws-private-site/aws/latest/submodules/distribution)'s.
 
 ## Usage
@@ -102,7 +104,7 @@ module "private_site" {
   domain_name = "internal.example.com"
   zone_id     = "Z0123456789ABCDEFGHIJ"
 
-  # The first admin is the role that applies this module: it must be listed.
+  # The role that applies this module must be among the admins.
   admin_principal_arns  = ["arn:aws:iam::123456789012:role/acme-platform-apply"]
   writer_principal_arns = ["arn:aws:iam::123456789012:role/acme-internal-sync"]
 
@@ -138,7 +140,9 @@ is the same, as a configuration that validates.
   ```
 
   That grants CloudFront `s3:GetObject` under the folders and `s3:ListBucket`
-  within them, only for this distribution. Until it is granted, a signed-in
+  within them, only for this distribution. `private-bucket` refuses
+  `cloudfront_readers` together with `access`, so a mirror bucket that uses
+  `access` can't take this grant yet. Until it is granted, a signed-in
   viewer gets S3's `403` on every mirror path. A bucket managed some other way
   needs the same statements, as
   [`distribution`](https://registry.terraform.io/modules/Jaws-Platform/jaws-private-site/aws/latest/submodules/distribution)
@@ -153,7 +157,8 @@ is the same, as a configuration that validates.
 - **Plan and apply in one job.** `archive_file` writes the function's zip when
   Terraform reads it, to
   `.terraform/sign-in-function/<name_root>-<project>-sign-in.zip` under the
-  root module's directory, and the apply uploads it from there. That is during
+  directory Terraform runs in (`path.root`, your configuration's directory, not
+  this module's), and the apply uploads it from there. That is during
   plan whenever every input is known, so on every plan after the first (the
   first doesn't know the app client's ID yet). A plan saved by one CI job and
   applied by another, on a fresh checkout, has no zip to upload.
@@ -167,8 +172,10 @@ is the same, as a configuration that validates.
 The distribution has no custom error page, and the site's `/404.html`, if it
 has one, is not used. CloudFront fetches a custom error page without running
 the viewer-request function, so the page would be served without a sign-in. A
-missing object returns S3's own `403 AccessDenied`. A site that wants a
-friendly not-found page renders it in its own pages, client-side.
+missing object returns S3's own error: `403 AccessDenied` from the site's
+bucket, which the distribution may not list, and `404 NoSuchKey` on a mirror's
+path, whose bucket lets the distribution list the granted folders. A site that
+wants a friendly not-found page renders it in its own pages, client-side.
 
 The paths `/files/<key>/<folder>…` of the granted folders belong to the
 mirrors. Keep the site's own files out of them.
@@ -182,8 +189,8 @@ the bucket:
   `site-bucket` out of state
   (`terraform state rm 'module.private_site.module.site_bucket'`), then empty
   and delete the bucket by hand; or empty the bucket first, so that losing its
-  policy exposes nothing, take only the bucket out of state, and let the apply
-  remove the rest. See
+  policy exposes nothing, take only the bucket out of state, let the apply
+  remove the rest, and delete the empty bucket by hand. See
   [`site-bucket`](https://registry.terraform.io/modules/Jaws-Platform/jaws-private-site/aws/latest/submodules/site-bucket).
 - Lambda deletes the function only after CloudFront has deleted its replicas,
   typically a few hours after the distribution is gone. The first apply fails
@@ -225,7 +232,7 @@ No resources.
 | Name | Description | Type | Default | Required |
 | ---- | ----------- | ---- | ------- | :------: |
 | admin\_principal\_arns | Principals that may do anything with the site's bucket: read every object, write anywhere and change the bucket's configuration. **The role that applies this module must be one of them**, or it can't change the bucket's policy again. Exact IAM user or role ARNs (see `site-bucket`). | `list(string)` | n/a | yes |
-| domain\_name | FQDN the site is served on, for example `internal.example.com`. It gets an ACM certificate and alias records, and the app client's callback is `https://<domain_name>/_auth/callback`. | `string` | n/a | yes |
+| domain\_name | FQDN the site is served on, for example `internal.example.com`. It gets an ACM certificate and alias records, and the app client's callback is `https://<domain_name>/_auth/callback`. It can't be the user pool's sign-in domain. | `string` | n/a | yes |
 | group | The user pool group whose members may read the site, in kebab-case: one of `user-pool`'s `group_names`. A user outside it is refused even with a valid sign-in. | `string` | n/a | yes |
 | name\_root | Prefix of every name, in kebab-case, for example `acme`: usually the organisation's name, so that the bucket's name is unique among all S3 buckets. The bucket is `<name_root>-<project>`, and the function, its role and its app client are `<name_root>-<project>-sign-in`. | `string` | n/a | yes |
 | project | Project name in kebab-case, for example `internal`. The bucket is `<name_root>-<project>`. | `string` | n/a | yes |
@@ -233,7 +240,7 @@ No resources.
 | writer\_principal\_arns | Principals that may write the site under `prod/`, typically the role the site's sync job assumes. Exact IAM user or role ARNs (see `site-bucket`). | `list(string)` | n/a | yes |
 | zone\_id | Route 53 hosted zone ID that contains `domain_name`: the certificate's validation record and the site's alias records are created in it. | `string` | n/a | yes |
 | id\_token\_minutes | How long an ID token (and an access token) lasts, in minutes: 5 to 1440, and at most `refresh_token_hours` × 60. A user removed from the pool or the group keeps access until theirs expires. | `number` | `60` | no |
-| mirrors | Other private buckets whose granted folders the site serves, keyed by the mirror's project key (kebab-case). Each folder is a key prefix ending in `/`, for example `documents/formation/`, served at `/files/<key>/<folder>`. The same map feeds the distribution's routes and the sign-in function's configuration, so the two always agree. Each mirror's bucket must grant the distribution those folders: see the `mirror_readers` output. The rules for keys and folders are `distribution`'s. | <pre>map(object({<br/>    bucket_regional_domain_name = string<br/>    folders                     = list(string)<br/>  }))</pre> | `{}` | no |
+| mirrors | Other private buckets whose granted folders the site serves, keyed by the mirror's project key (kebab-case). Each folder is a key prefix ending in `/`, for example `documents/formation/`, served at `/files/<key>/<folder>`. The same map feeds the distribution's routes and the sign-in function's configuration, so the two always agree. Each mirror's bucket must grant the distribution those folders: see the `mirror_readers` output. The rules for keys and folders are `distribution`'s, and each `<name_root>-<project>/files/<key>` must fit in 64 characters, the name of the mirror's origin access control. | <pre>map(object({<br/>    bucket_regional_domain_name = string<br/>    folders                     = list(string)<br/>  }))</pre> | `{}` | no |
 | refresh\_token\_hours | How long a refresh token lasts, in hours: 1 to 87600. The session cookies last 12 hours whatever this is. | `number` | `12` | no |
 
 ## Outputs

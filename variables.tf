@@ -1,5 +1,6 @@
-# The root checks what only it can see, the composed names. Every other input
-# passes to a submodule whose own validation names the problem.
+# The root checks what only it can see: the names it composes, and the site's
+# domain against the pool's. Every other input passes to a submodule whose own
+# validation names the problem.
 
 variable "name_root" {
   description = "Prefix of every name, in kebab-case, for example `acme`: usually the organisation's name, so that the bucket's name is unique among all S3 buckets. The bucket is `<name_root>-<project>`, and the function, its role and its app client are `<name_root>-<project>-sign-in`."
@@ -27,8 +28,13 @@ variable "project" {
 }
 
 variable "domain_name" {
-  description = "FQDN the site is served on, for example `internal.example.com`. It gets an ACM certificate and alias records, and the app client's callback is `https://<domain_name>/_auth/callback`."
+  description = "FQDN the site is served on, for example `internal.example.com`. It gets an ACM certificate and alias records, and the app client's callback is `https://<domain_name>/_auth/callback`. It can't be the user pool's sign-in domain."
   type        = string
+
+  validation {
+    condition     = var.domain_name != var.user_pool.sign_in_domain
+    error_message = "domain_name must not be the user pool's sign-in domain (user_pool.sign_in_domain): the site and Cognito's managed login each need their own name, certificate and alias records. Serve the site on another name, for example `internal.example.com`."
+  }
 }
 
 variable "zone_id" {
@@ -63,7 +69,7 @@ variable "group" {
 
 variable "mirrors" {
   description = <<-EOT
-    Other private buckets whose granted folders the site serves, keyed by the mirror's project key (kebab-case). Each folder is a key prefix ending in `/`, for example `documents/formation/`, served at `/files/<key>/<folder>`. The same map feeds the distribution's routes and the sign-in function's configuration, so the two always agree. Each mirror's bucket must grant the distribution those folders: see the `mirror_readers` output. The rules for keys and folders are `distribution`'s.
+    Other private buckets whose granted folders the site serves, keyed by the mirror's project key (kebab-case). Each folder is a key prefix ending in `/`, for example `documents/formation/`, served at `/files/<key>/<folder>`. The same map feeds the distribution's routes and the sign-in function's configuration, so the two always agree. Each mirror's bucket must grant the distribution those folders: see the `mirror_readers` output. The rules for keys and folders are `distribution`'s, and each `<name_root>-<project>/files/<key>` must fit in 64 characters, the name of the mirror's origin access control.
   EOT
   type = map(object({
     bucket_regional_domain_name = string
@@ -71,6 +77,11 @@ variable "mirrors" {
   }))
   default  = {}
   nullable = false
+
+  validation {
+    condition     = alltrue([for key in keys(var.mirrors) : length("${var.name_root}-${var.project}/files/${key}") <= 64])
+    error_message = "A mirror's key is too long with name_root and project: the distribution names each mirror's origin access control `<name_root>-<project>/files/<key>`, which CloudFront caps at 64 characters. Shorten the mirror's key, name_root or project."
+  }
 }
 
 variable "id_token_minutes" {

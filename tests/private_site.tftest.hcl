@@ -1,8 +1,13 @@
 # The root module composes site-bucket, sign-in-function and distribution.
 # Each submodule's own tests pin what it does with its inputs; these pin what
 # the root gives each one. terraform test can't read a nested module's
-# resources, only its outputs and the root's own locals and outputs, so the
-# values one module takes from another are root locals, checked here.
+# resources, only its outputs, so the wiring is read from the outputs that
+# show what each module was given:
+#   - site-bucket's `policy`: the bucket's readers, writers and admins;
+#   - distribution's `mirror_path_patterns`: the paths it routes to mirrors;
+#   - sign-in-function's `config`: the pool, the site, the group, the folders.
+# The one link with no such output is the distribution's Lambda ARN, checked
+# through the root local the module block passes.
 #
 # The mocks are the nested modules' resources, reached through the root's
 # mock_provider defaults: one bucket, one distribution, one function.
@@ -97,13 +102,18 @@ mock_provider "archive" {
   }
 }
 
+# Two admins and a writer who is not one, so that the bucket's admin and write
+# fences can't be confused with each other.
 variables {
   name_root   = "acme"
   project     = "internal"
   domain_name = "internal.example.com"
   zone_id     = "Z0123456789ABCDEFGHIJ"
 
-  admin_principal_arns  = ["arn:aws:iam::123456789012:role/acme-internal-apply"]
+  admin_principal_arns = [
+    "arn:aws:iam::123456789012:role/acme-internal-apply",
+    "arn:aws:iam::123456789012:user/admin",
+  ]
   writer_principal_arns = ["arn:aws:iam::123456789012:role/acme-internal-sync"]
 
   user_pool = {
@@ -124,11 +134,51 @@ variables {
 run "composes_one_site" {
   command = plan
 
+  # The bucket's own policy, as site-bucket gives it: its one reader is this
+  # site's distribution, and nothing else.
   assert {
-    condition     = local.bucket_readers == [module.distribution.distribution_arn] && module.distribution.distribution_arn == "arn:aws:cloudfront::123456789012:distribution/E1234567890ABC"
-    error_message = "the bucket's readers must be exactly the site's distribution"
+    condition = one([
+      for s in jsondecode(module.site_bucket.policy).Statement : s.Condition if s.Sid == "AllowDistributionsRead"
+      ]) == {
+      StringEquals = {
+        "AWS:SourceArn" = ["arn:aws:cloudfront::123456789012:distribution/E1234567890ABC"]
+      }
+    }
+    error_message = "the bucket must let exactly the site's distribution read prod/"
   }
 
+  assert {
+    condition = one([
+      for s in jsondecode(module.site_bucket.policy).Statement : s.Condition.ArnNotEqualsIfExists["aws:SourceArn"] if s.Sid == "DenyReadsToOthers"
+    ]) == ["arn:aws:cloudfront::123456789012:distribution/E1234567890ABC"]
+    error_message = "the read fence must spare exactly the site's distribution"
+  }
+
+  assert {
+    condition = alltrue([
+      for s in jsondecode(module.site_bucket.policy).Statement :
+      s.Condition.ArnNotEquals["aws:PrincipalArn"] == [
+        "arn:aws:iam::123456789012:role/acme-internal-apply",
+        "arn:aws:iam::123456789012:user/admin",
+      ]
+      if contains(["DenyReadsToOthers", "DenyWritesOutsideProd", "DenyUnmanagedConfiguration"], s.Sid)
+    ])
+    error_message = "the bucket's admins must be exactly admin_principal_arns"
+  }
+
+  assert {
+    condition = one([
+      for s in jsondecode(module.site_bucket.policy).Statement : s.Condition.ArnNotEquals["aws:PrincipalArn"] if s.Sid == "DenyWritesToProd"
+      ]) == [
+      "arn:aws:iam::123456789012:role/acme-internal-sync",
+      "arn:aws:iam::123456789012:role/acme-internal-apply",
+      "arn:aws:iam::123456789012:user/admin",
+    ]
+    error_message = "the write fence on prod/ must spare exactly writer_principal_arns and the admins"
+  }
+
+  # The distribution has no output for the function it runs; this is the
+  # value its module block is given.
   assert {
     condition     = local.viewer_request_lambda_arn == module.sign_in_function.qualified_arn && module.sign_in_function.qualified_arn == "arn:aws:lambda:us-east-1:123456789012:function:acme-internal-sign-in:1"
     error_message = "the distribution must run the function's published version on viewer request"
@@ -166,7 +216,7 @@ run "composes_one_site" {
 run "one_map_feeds_both" {
   command = plan
 
-  # Two mirrors, the folders out of order: both modules must get every folder.
+  # Two mirrors, the folders out of order: every side must get every folder.
   variables {
     mirrors = {
       paperwork = {
@@ -181,42 +231,38 @@ run "one_map_feeds_both" {
   }
 
   assert {
-    condition = jsondecode(module.sign_in_function.config).mirrors == {
-      paperwork = ["documents/formation/", "documents/compliance/"]
-      records   = ["minutes/"]
-    }
-    error_message = "the function must serve exactly each mirror's folders, from mirrors"
-  }
-
-  assert {
-    condition     = local.function_mirrors == tomap({ for key, mirror in var.mirrors : key => mirror.folders })
-    error_message = "the function's mirrors must be mirrors' folders, nothing added or dropped"
-  }
-
-  assert {
-    condition     = module.distribution.mirror_path_prefixes == tomap({ paperwork = "/files/paperwork/", records = "/files/records/" })
-    error_message = "the distribution must route the same mirrors, each under /files/<key>/"
-  }
-
-  # The distribution routes /files/<key>/<folder>* for each folder it is
-  # given. Built from the function's folders and the distribution's prefixes,
-  # they are the patterns both sides must agree on.
-  assert {
-    condition = sort(flatten([
-      for key, folders in jsondecode(module.sign_in_function.config).mirrors : [
-        for folder in folders : "${module.distribution.mirror_path_prefixes[key]}${folder}*"
-      ]
-      ])) == tolist([
+    condition = module.distribution.mirror_path_patterns == tolist([
       "/files/paperwork/documents/compliance/*",
       "/files/paperwork/documents/formation/*",
       "/files/records/minutes/*",
     ])
-    error_message = "the function's folders and the distribution's prefixes must give one behavior per granted folder"
+    error_message = "the distribution must route exactly one behavior per granted folder of mirrors"
   }
 
   assert {
-    condition     = { for key, reader in output.mirror_readers : key => reader.prefixes } == { for key, folders in local.function_mirrors : key => folders }
-    error_message = "each mirror's bucket must grant exactly the folders the function serves from it"
+    condition = module.distribution.mirror_path_patterns == sort(flatten([
+      for key, folders in jsondecode(module.sign_in_function.config).mirrors : [
+        for folder in folders : "/files/${key}/${folder}*"
+      ]
+    ]))
+    error_message = "the function must serve exactly the folders the distribution routes to each mirror"
+  }
+
+  assert {
+    condition = module.distribution.mirror_path_patterns == sort(flatten([
+      for key, reader in output.mirror_readers : [
+        for prefix in reader.prefixes : "/files/${key}/${prefix}*"
+      ]
+    ]))
+    error_message = "each mirror's bucket must be asked to grant exactly the folders the distribution routes to it"
+  }
+
+  assert {
+    condition = jsondecode(module.sign_in_function.config).mirrors == {
+      paperwork = ["documents/formation/", "documents/compliance/"]
+      records   = ["minutes/"]
+    }
+    error_message = "the function's config must hold each mirror's folders as given"
   }
 }
 
@@ -253,7 +299,7 @@ run "no_mirrors" {
   }
 
   assert {
-    condition     = length(output.mirror_readers) == 0 && length(module.distribution.mirror_path_prefixes) == 0
+    condition     = length(output.mirror_readers) == 0 && length(module.distribution.mirror_path_patterns) == 0
     error_message = "with no mirrors, nothing is routed to one and no mirror needs a grant"
   }
 
@@ -275,4 +321,52 @@ run "rejects_a_function_name_over_64_characters" {
   }
 
   expect_failures = [var.name_root]
+}
+
+# The distribution names each mirror's origin access control
+# `<name_root>-<project>/files/<key>`, which CloudFront caps at 64 characters:
+# 20 + 44 here.
+run "accepts_a_mirror_key_at_the_limit" {
+  command = plan
+
+  variables {
+    mirrors = {
+      "paperwork-and-records-of-the-whole-company-x" = {
+        bucket_regional_domain_name = "acme-paperwork.s3.us-east-1.amazonaws.com"
+        folders                     = ["documents/"]
+      }
+    }
+  }
+
+  assert {
+    condition     = keys(output.mirror_readers) == tolist(["paperwork-and-records-of-the-whole-company-x"])
+    error_message = "a 64-character access control name must be accepted"
+  }
+}
+
+run "rejects_a_mirror_key_too_long_for_its_access_control" {
+  command = plan
+
+  variables {
+    mirrors = {
+      "paperwork-and-records-of-the-whole-company-xy" = {
+        bucket_regional_domain_name = "acme-paperwork.s3.us-east-1.amazonaws.com"
+        folders                     = ["documents/"]
+      }
+    }
+  }
+
+  expect_failures = [var.mirrors]
+}
+
+# The site and Cognito's managed login each need their own name, certificate
+# and alias records.
+run "rejects_the_sign_in_domain_as_the_site" {
+  command = plan
+
+  variables {
+    domain_name = "sign-in.example.com"
+  }
+
+  expect_failures = [var.domain_name]
 }
