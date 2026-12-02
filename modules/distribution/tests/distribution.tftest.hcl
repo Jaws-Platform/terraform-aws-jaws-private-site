@@ -266,6 +266,14 @@ run "every_behavior_is_signed_in" {
   assert {
     condition = alltrue([
       for b in concat(aws_cloudfront_distribution.this.default_cache_behavior, aws_cloudfront_distribution.this.ordered_cache_behavior) :
+      one(b.lambda_function_association).lambda_arn == output.viewer_request_lambda_arn
+    ]) && output.viewer_request_lambda_arn == "arn:aws:lambda:us-east-1:123456789012:function:acme-internal-sign-in:3"
+    error_message = "viewer_request_lambda_arn must be the function every behavior runs"
+  }
+
+  assert {
+    condition = alltrue([
+      for b in concat(aws_cloudfront_distribution.this.default_cache_behavior, aws_cloudfront_distribution.this.ordered_cache_behavior) :
       length(b.function_association) == 0
     ])
     error_message = "no behavior may have a CloudFront Function: it can't sit beside a Lambda@Edge viewer-request function"

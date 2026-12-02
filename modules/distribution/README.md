@@ -246,4 +246,5 @@ No modules.
 | mirror\_path\_patterns | The path pattern of every mirror behavior, `/files/<key>/<folder>*`, sorted as the behaviors are: the paths routed to a mirror. The sign-in function's folders and each mirror's grants must give the same list. |
 | mirror\_path\_prefixes | Each mirror's key mapped to the path prefix it is served under, `/files/<key>/`. The edge function strips it from a mirror's requests, so its configuration uses the same map. |
 | url | Public URL of the site (`https://<domain_name>`). |
+| viewer\_request\_lambda\_arn | The function version every behavior runs on viewer request: the same `viewer_request_lambda_arn` that each behavior's Lambda@Edge association is given. A configuration can check against it which sign-in function guards the site. |
 <!-- END_TF_DOCS -->
