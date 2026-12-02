@@ -68,9 +68,10 @@ The fence denies `s3:GetObject` and `s3:GetObjectVersion`, which S3 requires
 for reading an object's content, for `HEAD` (`HeadObject`) and for
 `GetObjectAttributes`, so all three are fenced
 ([Required permissions for Amazon S3 API operations](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-with-s3-policy-actions.html)).
-It doesn't cover an object's tags (`GetObjectTagging`) or listing the bucket
-(`ListBucket`): a principal with those IAM permissions can still learn keys,
-sizes and tags, but not content.
+It doesn't cover an object's tags (`GetObjectTagging`,
+`GetObjectVersionTagging`) or listing the bucket (`ListBucket`,
+`ListBucketVersions`): a principal with those IAM permissions can still learn
+keys, versions, sizes and tags, but not content.
 
 The deny is skipped when either condition is false:
 
@@ -173,5 +174,6 @@ No modules.
 | ---- | ----------- |
 | arn | Bucket ARN. |
 | name | Bucket name (`<name_root>-<project>`). |
+| policy | The bucket policy's JSON, as the bucket is given it: who may read, write and change the bucket. A configuration that composes this module can check its wiring against it. |
 | regional\_domain\_name | Regional bucket domain name, to be used as a CloudFront origin (`<bucket>.s3.us-east-1.amazonaws.com`). |
 <!-- END_TF_DOCS -->
