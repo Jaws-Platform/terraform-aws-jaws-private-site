@@ -12,10 +12,15 @@ resource "aws_s3_bucket" "this" {
   bucket = local.bucket_name
 
   tags = {
+    Name      = local.bucket_name
     Component = local.component
   }
 
   lifecycle {
+    # Hard-coded, as foundation's private-bucket: destroying the site must
+    # not strip the bucket's fences and then fail on BucketNotEmpty.
+    prevent_destroy = true
+
     precondition {
       condition     = local.region_ok
       error_message = local.region_message
@@ -75,6 +80,10 @@ resource "aws_s3_bucket_lifecycle_configuration" "this" {
     noncurrent_version_expiration {
       noncurrent_days = 30
     }
+
+    expiration {
+      expired_object_delete_marker = true
+    }
   }
 
   rule {
@@ -103,6 +112,8 @@ locals {
     "s3:ReplicateDelete",
     "s3:ReplicateTags",
     "s3:ObjectOwnerOverrideToBucketOwner",
+    "s3:ReplicateObjectAnnotation",
+    "s3:UpdateObjectEncryption",
   ]
 
   # Bucket configuration, including the bucket policy itself. Without this,
@@ -118,6 +129,10 @@ locals {
     "s3:PutLifecycleConfiguration",
     "s3:PutMetricsConfiguration",
     "s3:PutReplicationConfiguration",
+    "s3:CreateBucketMetadata*",
+    "s3:UpdateBucketMetadata*",
+    "s3:TagResource",
+    "s3:UntagResource",
   ]
 
   bucket_policy = {
@@ -215,7 +230,13 @@ resource "aws_s3_bucket_policy" "this" {
   bucket = aws_s3_bucket.this.id
   policy = jsonencode(local.bucket_policy)
 
-  depends_on = [aws_s3_bucket_public_access_block.this]
+  depends_on = [
+    aws_s3_bucket_public_access_block.this,
+    aws_s3_bucket_ownership_controls.this,
+    aws_s3_bucket_server_side_encryption_configuration.this,
+    aws_s3_bucket_versioning.this,
+    aws_s3_bucket_lifecycle_configuration.this,
+  ]
 
   lifecycle {
     precondition {

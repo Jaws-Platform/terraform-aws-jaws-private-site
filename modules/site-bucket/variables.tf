@@ -34,7 +34,15 @@ variable "admin_principal_arns" {
 
   validation {
     condition     = alltrue([for a in var.admin_principal_arns : can(regex("^arn:aws:iam::[0-9]{12}:(user|role)/[A-Za-z0-9+=,.@_/-]+$", a))])
-    error_message = "every admin principal is invalid: pass IAM user or role ARNs (for an SSO session, the role ARN arn:aws:iam::<account>:role/aws-reserved/sso.amazonaws.com/... or its name without the path, not the sts assumed-role ARN): aws:PrincipalArn holds the role ARN. No wildcards or policy variables (e.g. `arn:aws:iam::123456789012:user/admin`)."
+    error_message = "each admin principal must be an exact IAM user or role ARN: pass IAM user or role ARNs (for an Identity Center session, the full role ARN with its path, arn:aws:iam::<account>:role/aws-reserved/sso.amazonaws.com/[<region>/]AWSReservedSSO_..., not the sts assumed-role ARN): aws:PrincipalArn holds the role ARN. No wildcards or policy variables (e.g. `arn:aws:iam::123456789012:user/admin`)."
+  }
+
+  validation {
+    condition = alltrue([
+      for a in var.admin_principal_arns :
+      !can(regex(":role/(.*/)?AWSReservedSSO_", a)) || can(regex(":role/aws-reserved/sso\\.amazonaws\\.com/([a-z0-9-]+/)?AWSReservedSSO_", a))
+    ])
+    error_message = "each admin principal that is an Identity Center role must be the full role ARN with its path (arn:aws:iam::<account>:role/aws-reserved/sso.amazonaws.com/[<region>/]AWSReservedSSO_...): aws:PrincipalArn holds the path, and the comparison is literal, so a pathless ARN never matches."
   }
 }
 
@@ -49,7 +57,15 @@ variable "writer_principal_arns" {
 
   validation {
     condition     = alltrue([for a in var.writer_principal_arns : can(regex("^arn:aws:iam::[0-9]{12}:(user|role)/[A-Za-z0-9+=,.@_/-]+$", a))])
-    error_message = "every writer principal is invalid: pass IAM user or role ARNs (for an SSO session, the role ARN arn:aws:iam::<account>:role/aws-reserved/sso.amazonaws.com/... or its name without the path, not the sts assumed-role ARN): aws:PrincipalArn holds the role ARN. No wildcards or policy variables (e.g. `arn:aws:iam::123456789012:role/acme-internal-sync`)."
+    error_message = "each writer principal must be an exact IAM user or role ARN: pass IAM user or role ARNs (for an Identity Center session, the full role ARN with its path, arn:aws:iam::<account>:role/aws-reserved/sso.amazonaws.com/[<region>/]AWSReservedSSO_..., not the sts assumed-role ARN): aws:PrincipalArn holds the role ARN. No wildcards or policy variables (e.g. `arn:aws:iam::123456789012:role/acme-internal-sync`)."
+  }
+
+  validation {
+    condition = alltrue([
+      for a in var.writer_principal_arns :
+      !can(regex(":role/(.*/)?AWSReservedSSO_", a)) || can(regex(":role/aws-reserved/sso\\.amazonaws\\.com/([a-z0-9-]+/)?AWSReservedSSO_", a))
+    ])
+    error_message = "each writer principal that is an Identity Center role must be the full role ARN with its path (arn:aws:iam::<account>:role/aws-reserved/sso.amazonaws.com/[<region>/]AWSReservedSSO_...): aws:PrincipalArn holds the path, and the comparison is literal, so a pathless ARN never matches."
   }
 }
 

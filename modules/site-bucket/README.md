@@ -54,21 +54,50 @@ A public site's bucket leaves reads to IAM, because its content is public
 anyway. This one guards private content, and an `Allow` for CloudFront does
 not stop another principal in the account from reading the bucket through its
 own IAM permissions (for example `s3:*` on `*`). `DenyReadsToOthers` closes
-that from the bucket's side, so reading needs the bucket's say-so as well as
-IAM's.
+that from the bucket's side: the bucket grants nothing to anyone but the
+listed distributions, and it refrains from denying only admins and those
+distributions, so a principal needs IAM's permission and must not be denied.
+The fence covers object content (`GetObject`, `GetObjectVersion`), not
+listing or object metadata.
 
-The deny uses two conditions that must both hold for it to be skipped:
+The deny is skipped when either condition is false:
 
-- `ArnNotEquals` on `aws:PrincipalArn` is false only for an admin.
+- `ArnNotEquals` on `aws:PrincipalArn` is false only for an admin, so an admin skips the deny.
 - `ArnNotEqualsIfExists` on `aws:SourceArn` is false only when the key is
-  present and is one of the distributions. An IAM principal's request carries
+  present and is one of the distributions, so those distributions skip the deny. An IAM principal's request carries
   no `aws:SourceArn`, and `IfExists` makes a missing key count as a match, so
   the deny applies to it unless it is an admin. A CloudFront request carries
   the distribution's ARN, so the listed distributions pass and any other
   distribution is denied.
 
 An admin is exempt from the denies, which grants nothing: its own IAM policies
-still decide what it can do.
+still decide what it can do. The role that applies this bucket must be among
+the admins, or it cannot change the policy again. Principals are IAM user or
+role ARNs, never `sts` session ARNs: `aws:PrincipalArn` holds the role ARN. For
+an Identity Center session that is the role ARN with its path, for example
+`arn:aws:iam::123456789012:role/aws-reserved/sso.amazonaws.com/AWSReservedSSO_AdministratorAccess_abc123`;
+the module refuses the pathless form, which would never match.
+
+The bucket owner's root user can always change or delete the bucket policy, as
+for any S3 bucket; the fences do not bind it.
+
+## `prevent_destroy` is hard-coded
+
+The bucket has `lifecycle { prevent_destroy = true }`, and it cannot be turned
+off from outside. Without it, removing the site would destroy the bucket policy,
+the public access block and the ownership controls first, then fail on
+`BucketNotEmpty`, leaving private content without its fences. A plan that would
+destroy the bucket fails instead.
+
+To give a bucket up on purpose, remove it from state first, so Terraform stops
+managing it, then empty and delete it by hand:
+
+```sh
+terraform state rm 'module.site_bucket.aws_s3_bucket.this'
+```
+
+Remove the other resources of the module from state in the same way, or let
+them be destroyed once the bucket is out of state.
 
 ## The policy's size
 
