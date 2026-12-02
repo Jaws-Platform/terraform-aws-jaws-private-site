@@ -97,6 +97,11 @@ run "pool_is_locked_down" {
   }
 
   assert {
+    condition     = length(aws_cognito_user_pool.this.device_configuration) == 0 && toset(aws_cognito_user_pool.this.auto_verified_attributes) == toset(["email"])
+    error_message = "remembered devices (an MFA bypass) must stay off, and only email is auto-verified"
+  }
+
+  assert {
     condition     = aws_cognito_user_pool.this.username_configuration[0].case_sensitive == false
     error_message = "usernames must not be case sensitive"
   }
@@ -128,6 +133,16 @@ run "domain_and_records" {
   assert {
     condition     = aws_cognito_user_pool_domain.this.domain == "sign-in.example.com" && aws_cognito_user_pool_domain.this.managed_login_version == 2
     error_message = "domain must be domain_name with managed login v2"
+  }
+
+  assert {
+    condition     = aws_cognito_user_pool_domain.this.certificate_arn == "arn:aws:acm:us-east-1:123456789012:certificate/00000000-0000-0000-0000-000000000000" && aws_acm_certificate_validation.this.certificate_arn == aws_acm_certificate.this.arn && length(aws_acm_certificate_validation.this.validation_record_fqdns) == 1
+    error_message = "the domain must use the validated certificate"
+  }
+
+  assert {
+    condition     = aws_route53_record.validation["sign-in.example.com"].name == "_abc.sign-in.example.com." && aws_route53_record.validation["sign-in.example.com"].type == "CNAME" && toset(aws_route53_record.validation["sign-in.example.com"].records) == toset(["_def.acm-validations.aws."])
+    error_message = "the validation record must carry ACM's name, type and value"
   }
 
   assert {

@@ -25,8 +25,8 @@ groups are inputs; use one group per private site.
 - One group per entry of `groups`, and one membership per listed member.
 
 Everything runs in `us-east-1`; the module has a precondition that fails the
-plan in any other region. Every resource is tagged `Component = "user-pool"`
-(and `Name` where it has one); all other tags come from the caller's provider
+plan in any other region. Every taggable resource (the pool and the certificate) is tagged
+`Component = "user-pool"` and `Name`; all other tags come from the caller's provider
 `default_tags`.
 
 ## Passkeys and required MFA
@@ -62,24 +62,28 @@ passkey with user verification may stand in for the authenticator app.
   parent domain (for example `example.com` for `sign-in.example.com`) resolves,
   so the parent must have an A record (any address; a placeholder works).
   Create it before the first apply.
-- **Cutting someone off.** Do all of these:
-  1. Disable the user, or remove them from `users` (or from the site's group in
-     `groups`) and apply. `aws cognito-idp admin-disable-user --user-pool-id
-     <user_pool_id> --username <user name>` acts at once; AWS says
-     AdminDisableUser "revokes all access tokens for the user" and that "a
-     deactivated user can't sign in".
-  2. Run `aws cognito-idp admin-user-global-sign-out --user-pool-id
-     <user_pool_id> --username <user name>`. AWS says it invalidates the
-     identity, access and refresh tokens, and Cognito "no longer accepts a
-     signed-out user's refresh tokens in refresh requests". It does not stop a
-     user who is not disabled from signing straight back in, and AWS says it
-     "doesn't clear the managed login session cookie" (that needs the browser
-     sent to the logout endpoint).
-  3. Know the remaining window. Each private site's edge function verifies its
-     ID-token cookie offline, so a site still honors an ID token already issued
-     until it expires: `id_token_minutes` on the site's app client, 60 by
-     default. AWS: "Other requests might be valid until your user's token
-     expires."
+- **Cutting someone off.** In this order:
+  1. `aws cognito-idp admin-disable-user --user-pool-id <user_pool_id>
+     --username <user name>`, which acts at once. AWS says AdminDisableUser
+     "revokes all access tokens for the user" and that "a deactivated user
+     can't sign in". The module ignores changes to a user's `enabled`, so later
+     applies do not re-enable them.
+  2. `aws cognito-idp admin-user-global-sign-out --user-pool-id
+     <user_pool_id> --username <user name>`. Run it **before** any apply that
+     deletes the user: it fails with `UserNotFoundException` on a deleted
+     user. AWS says it invalidates the identity, access and refresh tokens,
+     that Cognito "no longer accepts a signed-out user's refresh tokens in
+     refresh requests", and that it "doesn't clear the managed login session
+     cookie" (that needs the browser sent to the logout endpoint).
+  3. Optionally remove them from `users`, or from the site's group in
+     `groups`, and apply.
+  4. To let them back in: `aws cognito-idp admin-enable-user
+     --user-pool-id <user_pool_id> --username <user name>`.
+
+  Know the remaining window. Each private site's edge function verifies its
+  ID-token cookie offline, so a site still honors an ID token already issued
+  until it expires: `id_token_minutes` on the site's app client, 60 by default.
+  AWS: "Other requests might be valid until your user's token expires."
 
   Sources:
   [AdminDisableUser](https://docs.aws.amazon.com/cognito-user-identity-pools/latest/APIReference/API_AdminDisableUser.html),
@@ -87,6 +91,20 @@ passkey with user verification may stand in for the authenticator app.
 - **Email changes** need verification before they take effect
   (`attributes_require_verification_before_update = ["email"]`), so the verified
   recovery address is never replaced by an unverified one.
+- **Changing a user's email in `users`** probably does not take effect, because
+  with `attributes_require_verification_before_update` the provider sends
+  `email` without `email_verified`. Change it once by hand, after which the
+  plan is clean:
+
+  ```sh
+  aws cognito-idp admin-update-user-attributes --user-pool-id <user_pool_id> \
+    --username <user name> \
+    --user-attributes Name=email,Value=<new> Name=email_verified,Value=true
+  ```
+
+  This follows from the documentation and was not tested against a live pool.
+- **An expired invitation** is resent with `aws cognito-idp admin-create-user
+  --user-pool-id <user_pool_id> --username <user name> --message-action RESEND`.
 - **Invitation email** is sent by Cognito's default sender, which has a low
   daily limit; that is enough for an administrator-managed pool.
 

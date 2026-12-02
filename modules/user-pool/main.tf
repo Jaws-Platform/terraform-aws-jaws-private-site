@@ -115,8 +115,10 @@ resource "aws_acm_certificate_validation" "this" {
 }
 
 resource "aws_cognito_user_pool_domain" "this" {
-  domain                = var.domain_name
-  user_pool_id          = aws_cognito_user_pool.this.id
+  domain       = var.domain_name
+  user_pool_id = aws_cognito_user_pool.this.id
+  # The validation resource's ARN (not the certificate's) orders the domain
+  # after the certificate is issued.
   certificate_arn       = aws_acm_certificate_validation.this.certificate_arn
   managed_login_version = 2
 }
@@ -124,9 +126,12 @@ resource "aws_cognito_user_pool_domain" "this" {
 resource "aws_route53_record" "alias" {
   for_each = toset(["A", "AAAA"])
 
-  zone_id         = var.zone_id
-  name            = var.domain_name
-  type            = each.key
+  zone_id = var.zone_id
+  name    = var.domain_name
+  type    = each.key
+  # Take over a record of the same name that this stack does not own: when a
+  # site moves to another account, its records are first copied into the new
+  # account's zone, so the name keeps resolving until this stack replaces them.
   allow_overwrite = true
 
   alias {
@@ -144,6 +149,13 @@ resource "aws_cognito_user" "this" {
   user_pool_id             = aws_cognito_user_pool.this.id
   username                 = each.key
   desired_delivery_mediums = ["EMAIL"]
+
+  # An administrator's emergency `admin-disable-user` must survive later
+  # applies: the provider's `enabled` defaults to true and would re-enable the
+  # user. (Not observable in terraform test.)
+  lifecycle {
+    ignore_changes = [enabled]
+  }
 
   attributes = {
     email          = each.value.email
