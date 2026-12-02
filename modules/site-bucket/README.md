@@ -19,7 +19,12 @@ module "site_bucket" {
   name_root = "acme"
   project   = "internal"
 
-  admin_principal_arns     = ["arn:aws:iam::123456789012:user/admin"]
+  # The role that applies this bucket must be an admin, or it can't change the
+  # bucket's policy again.
+  admin_principal_arns = [
+    "arn:aws:iam::123456789012:role/acme-internal-apply",
+    "arn:aws:iam::123456789012:user/admin",
+  ]
   writer_principal_arns    = ["arn:aws:iam::123456789012:role/acme-internal-sync"]
   reader_distribution_arns = ["arn:aws:cloudfront::123456789012:distribution/E1234567890ABC"]
 }
@@ -29,8 +34,9 @@ module "site_bucket" {
 
 - The bucket, with Block Public Access fully on, `BucketOwnerEnforced` object
   ownership, SSE-S3 encryption with a bucket key, and versioning.
-- Lifecycle rules: noncurrent versions expire after 30 days, and incomplete
-  multipart uploads are aborted after 7 days.
+- Lifecycle rules: noncurrent versions expire after 30 days, expired object
+  delete markers (those with no versions left behind them) are removed, and
+  incomplete multipart uploads are aborted after 7 days.
 - A bucket policy, in this order:
   - `DenyInsecureTransport`: any request not over TLS.
   - `AllowDistributionsRead`: `cloudfront.amazonaws.com` may `s3:GetObject`
@@ -45,8 +51,9 @@ module "site_bucket" {
   - `DenyUnmanagedConfiguration`: only admins may change the bucket's
     configuration, including the policy itself.
 
-Every resource is tagged `Component = "site-bucket"`. All other tags come from
-the caller's provider `default_tags`.
+The bucket is tagged `Component = "site-bucket"` and
+`Name = "<name_root>-<project>"`. Its policy and settings are not taggable
+resources. All other tags come from the caller's provider `default_tags`.
 
 ## Why reads are fenced here
 
@@ -57,8 +64,14 @@ own IAM permissions (for example `s3:*` on `*`). `DenyReadsToOthers` closes
 that from the bucket's side: the bucket grants nothing to anyone but the
 listed distributions, and it refrains from denying only admins and those
 distributions, so a principal needs IAM's permission and must not be denied.
-The fence covers object content (`GetObject`, `GetObjectVersion`), not
-listing or object metadata.
+The fence denies `s3:GetObject` and `s3:GetObjectVersion`, which S3 requires
+for reading an object's content, for `HEAD` (`HeadObject`) and for
+`GetObjectAttributes`, so all three are fenced
+([Required permissions for Amazon S3 API operations](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-with-s3-policy-actions.html)).
+It doesn't cover an object's tags (`GetObjectTagging`,
+`GetObjectVersionTagging`) or listing the bucket (`ListBucket`,
+`ListBucketVersions`): a principal with those IAM permissions can still learn
+keys, versions, sizes and tags, but not content.
 
 The deny is skipped when either condition is false:
 
@@ -89,15 +102,24 @@ the public access block and the ownership controls first, then fail on
 `BucketNotEmpty`, leaving private content without its fences. A plan that would
 destroy the bucket fails instead.
 
-To give a bucket up on purpose, remove it from state first, so Terraform stops
-managing it, then empty and delete it by hand:
+To give a bucket up on purpose, do one of these:
 
-```sh
-terraform state rm 'module.site_bucket.aws_s3_bucket.this'
-```
+- Take the whole module out of state, so that Terraform stops managing the
+  bucket and its fences together, then empty and delete the bucket by hand:
 
-Remove the other resources of the module from state in the same way, or let
-them be destroyed once the bucket is out of state.
+  ```sh
+  terraform state rm 'module.site_bucket'
+  ```
+
+- Or empty the bucket first, every version included. With nothing left to
+  protect, take only the bucket out of state
+  (`terraform state rm 'module.site_bucket.aws_s3_bucket.this'`), let the apply
+  remove its policy and settings, and delete the empty bucket by hand.
+
+Never take the bucket alone out of state while it holds content: the next apply
+would destroy its policy, public access block and ownership controls and leave
+the content without its fences, which is what `prevent_destroy` is there to
+stop.
 
 ## The policy's size
 
@@ -152,5 +174,6 @@ No modules.
 | ---- | ----------- |
 | arn | Bucket ARN. |
 | name | Bucket name (`<name_root>-<project>`). |
+| policy | The bucket policy's JSON, as the bucket is given it: who may read, write and change the bucket. A configuration that composes this module can check its wiring against it. |
 | regional\_domain\_name | Regional bucket domain name, to be used as a CloudFront origin (`<bucket>.s3.us-east-1.amazonaws.com`). |
 <!-- END_TF_DOCS -->

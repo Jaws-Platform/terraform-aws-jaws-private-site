@@ -140,6 +140,11 @@ run "policy" {
   }
 
   assert {
+    condition     = output.policy == aws_s3_bucket_policy.this.policy
+    error_message = "the policy output must be the policy the bucket is given"
+  }
+
+  assert {
     condition = anytrue([
       for s in jsondecode(aws_s3_bucket_policy.this.policy).Statement :
       s.Sid == "DenyInsecureTransport" && s.Effect == "Deny" && s.Principal == "*" && s.Action == "s3:*"

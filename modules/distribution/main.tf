@@ -54,6 +54,9 @@ locals {
     }
   ]...)
 
+  # Their patterns, sorted: the behaviors' order, so the plan is stable.
+  mirror_path_patterns = sort(keys(local.mirror_behaviors))
+
   # CloudFront's limit on a distribution's and a policy's comment.
   comment_max_length = 128
 
@@ -274,7 +277,7 @@ resource "aws_cloudfront_distribution" "this" {
   # CachingDisabled caches nothing, errors included, so a replaced or
   # just-uploaded document and a folder listing are never served stale.
   dynamic "ordered_cache_behavior" {
-    for_each = [for pattern in sort(keys(local.mirror_behaviors)) : {
+    for_each = [for pattern in local.mirror_path_patterns : {
       path_pattern = pattern
       origin_id    = local.mirror_behaviors[pattern].origin_id
     }]
