@@ -59,7 +59,8 @@ ruleset='{
           { "context": "pr-title" },
           { "context": "commitlint-rules" },
           { "context": "fmt" },
-          { "context": "terraform" }
+          { "context": "terraform" },
+          { "context": "sign-in-function" }
         ]
       }
     }

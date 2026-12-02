@@ -7,7 +7,7 @@
   "type": "module",
   "scripts": {
     "commitlint": "commitlint",
-    "test": "node --test \"tools/**/*.test.mjs\" && bash scripts/test-commitlint.sh"
+    "test": "node --test \"tools/**/*.test.mjs\" \"modules/sign-in-function/function/*.test.mjs\" && bash scripts/test-commitlint.sh"
   },
   "devDependencies": {
     "@commitlint/cli": "^21.3.0",
