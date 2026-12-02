@@ -1,0 +1,127 @@
+# site-bucket
+
+Part of [`Jaws-Platform/jaws-private-site/aws`](https://registry.terraform.io/modules/Jaws-Platform/jaws-private-site/aws/latest) · [Registry](https://registry.terraform.io/modules/Jaws-Platform/jaws-private-site/aws/latest/submodules/site-bucket) · [Source](https://github.com/Jaws-Platform/terraform-aws-jaws-private-site/tree/main/modules/site-bucket)
+
+Creates the S3 bucket of a private site: `<name_root>-<project>`. The site is
+served through CloudFront behind a sign-in, and the bucket holds sensitive
+business content, so it is private and its reads are fenced to the site's
+distribution(s) and to named admins. Writes to `prod/` are fenced to named
+writers, typically the site's sync role. The module must be applied in
+`us-east-1`, like the rest of the family; a precondition on the bucket says so.
+
+## Usage
+
+```hcl
+module "site_bucket" {
+  source  = "Jaws-Platform/jaws-private-site/aws//modules/site-bucket"
+  version = "0.2.0" # x-release-please-version
+
+  name_root = "acme"
+  project   = "internal"
+
+  admin_principal_arns     = ["arn:aws:iam::123456789012:user/admin"]
+  writer_principal_arns    = ["arn:aws:iam::123456789012:role/acme-internal-sync"]
+  reader_distribution_arns = ["arn:aws:cloudfront::123456789012:distribution/E1234567890ABC"]
+}
+```
+
+## What it creates
+
+- The bucket, with Block Public Access fully on, `BucketOwnerEnforced` object
+  ownership, SSE-S3 encryption with a bucket key, and versioning.
+- Lifecycle rules: noncurrent versions expire after 30 days, and incomplete
+  multipart uploads are aborted after 7 days.
+- A bucket policy, in this order:
+  - `DenyInsecureTransport`: any request not over TLS.
+  - `AllowDistributionsRead`: `cloudfront.amazonaws.com` may `s3:GetObject`
+    under `prod/`, only when `AWS:SourceArn` is one of
+    `reader_distribution_arns`.
+  - `DenyReadsToOthers`: `s3:GetObject` and `s3:GetObjectVersion` on every
+    object, denied to anyone who is neither an admin nor a listed
+    distribution.
+  - `DenyWritesOutsideProd`: only admins may write outside `prod/`.
+  - `DenyWritesToProd`: only `writer_principal_arns` and admins may write
+    `prod/`.
+  - `DenyUnmanagedConfiguration`: only admins may change the bucket's
+    configuration, including the policy itself.
+
+Every resource is tagged `Component = "site-bucket"`. All other tags come from
+the caller's provider `default_tags`.
+
+## Why reads are fenced here
+
+A public site's bucket leaves reads to IAM, because its content is public
+anyway. This one guards private content, and an `Allow` for CloudFront does
+not stop another principal in the account from reading the bucket through its
+own IAM permissions (for example `s3:*` on `*`). `DenyReadsToOthers` closes
+that from the bucket's side, so reading needs the bucket's say-so as well as
+IAM's.
+
+The deny uses two conditions that must both hold for it to be skipped:
+
+- `ArnNotEquals` on `aws:PrincipalArn` is false only for an admin.
+- `ArnNotEqualsIfExists` on `aws:SourceArn` is false only when the key is
+  present and is one of the distributions. An IAM principal's request carries
+  no `aws:SourceArn`, and `IfExists` makes a missing key count as a match, so
+  the deny applies to it unless it is an admin. A CloudFront request carries
+  the distribution's ARN, so the listed distributions pass and any other
+  distribution is denied.
+
+An admin is exempt from the denies, which grants nothing: its own IAM policies
+still decide what it can do.
+
+## The policy's size
+
+S3 caps a bucket policy at 20 KB. The module checks the encoded policy with a
+precondition on `aws_s3_bucket_policy`, and the plan fails with a message if
+too many principals push it over.
+
+<!-- BEGIN_TF_DOCS -->
+## Requirements
+
+| Name | Version |
+| ---- | ------- |
+| terraform | >= 1.11 |
+| aws | ~> 6.0 |
+
+## Providers
+
+| Name | Version |
+| ---- | ------- |
+| aws | ~> 6.0 |
+
+## Modules
+
+No modules.
+
+## Resources
+
+| Name | Type |
+| ---- | ---- |
+| [aws_s3_bucket.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/s3_bucket) | resource |
+| [aws_s3_bucket_lifecycle_configuration.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/s3_bucket_lifecycle_configuration) | resource |
+| [aws_s3_bucket_ownership_controls.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/s3_bucket_ownership_controls) | resource |
+| [aws_s3_bucket_policy.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/s3_bucket_policy) | resource |
+| [aws_s3_bucket_public_access_block.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/s3_bucket_public_access_block) | resource |
+| [aws_s3_bucket_server_side_encryption_configuration.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/s3_bucket_server_side_encryption_configuration) | resource |
+| [aws_s3_bucket_versioning.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/s3_bucket_versioning) | resource |
+| [aws_region.current](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/region) | data source |
+
+## Inputs
+
+| Name | Description | Type | Default | Required |
+| ---- | ----------- | ---- | ------- | :------: |
+| admin\_principal\_arns | Principals that may do anything with the bucket: read every object, write anywhere and change the bucket's configuration, for example the admin user and the role that applies this bucket. Each is an exact IAM or STS ARN without wildcards. Being listed grants nothing by itself; the principal's own IAM policies still decide what it can do. | `list(string)` | n/a | yes |
+| name\_root | Prefix of the bucket name, in kebab-case, for example `acme`: usually the organisation's name, so that the name is unique among all S3 buckets. The bucket is named `<name_root>-<project>`. | `string` | n/a | yes |
+| project | Project name in kebab-case. The bucket is named `<name_root>-<project>`. | `string` | n/a | yes |
+| reader\_distribution\_arns | ARNs of the CloudFront distributions that may read `prod/` (the site's distribution). Each looks like `arn:aws:cloudfront::<account id>:distribution/<id>`. | `list(string)` | n/a | yes |
+| writer\_principal\_arns | Principals that may write under `prod/`, typically the role the site's sync job assumes. Admins may write there too. Each is an exact IAM or STS ARN without wildcards. | `list(string)` | n/a | yes |
+
+## Outputs
+
+| Name | Description |
+| ---- | ----------- |
+| arn | Bucket ARN. |
+| name | Bucket name (`<name_root>-<project>`). |
+| regional\_domain\_name | Regional bucket domain name, to be used as a CloudFront origin (`<bucket>.s3.us-east-1.amazonaws.com`). |
+<!-- END_TF_DOCS -->
