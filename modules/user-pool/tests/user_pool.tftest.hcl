@@ -92,6 +92,11 @@ run "pool_is_locked_down" {
   }
 
   assert {
+    condition     = toset(aws_cognito_user_pool.this.user_attribute_update_settings[0].attributes_require_verification_before_update) == toset(["email"])
+    error_message = "an email change must be verified before it takes effect"
+  }
+
+  assert {
     condition     = aws_cognito_user_pool.this.username_configuration[0].case_sensitive == false
     error_message = "usernames must not be case sensitive"
   }

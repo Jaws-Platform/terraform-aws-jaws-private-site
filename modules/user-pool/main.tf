@@ -52,6 +52,12 @@ resource "aws_cognito_user_pool" "this" {
     }
   }
 
+  # With email auto-verified, an unverified self-service change would drop the
+  # verified recovery address and put an unverified one in ID tokens.
+  user_attribute_update_settings {
+    attributes_require_verification_before_update = ["email"]
+  }
+
   username_configuration {
     case_sensitive = false
   }

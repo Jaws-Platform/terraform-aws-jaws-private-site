@@ -62,16 +62,31 @@ passkey with user verification may stand in for the authenticator app.
   parent domain (for example `example.com` for `sign-in.example.com`) resolves,
   so the parent must have an A record (any address; a placeholder works).
   Create it before the first apply.
-- **Ending a session at once.** Deleting a user or disabling them does not end
-  tokens already issued. Revoke the refresh tokens and sign the user out
-  everywhere with:
+- **Cutting someone off.** Do all of these:
+  1. Disable the user, or remove them from `users` (or from the site's group in
+     `groups`) and apply. `aws cognito-idp admin-disable-user --user-pool-id
+     <user_pool_id> --username <user name>` acts at once; AWS says
+     AdminDisableUser "revokes all access tokens for the user" and that "a
+     deactivated user can't sign in".
+  2. Run `aws cognito-idp admin-user-global-sign-out --user-pool-id
+     <user_pool_id> --username <user name>`. AWS says it invalidates the
+     identity, access and refresh tokens, and Cognito "no longer accepts a
+     signed-out user's refresh tokens in refresh requests". It does not stop a
+     user who is not disabled from signing straight back in, and AWS says it
+     "doesn't clear the managed login session cookie" (that needs the browser
+     sent to the logout endpoint).
+  3. Know the remaining window. Each private site's edge function verifies its
+     ID-token cookie offline, so a site still honors an ID token already issued
+     until it expires: `id_token_minutes` on the site's app client, 60 by
+     default. AWS: "Other requests might be valid until your user's token
+     expires."
 
-  ```sh
-  aws cognito-idp admin-user-global-sign-out \
-    --user-pool-id <user_pool_id> --username <user name>
-  ```
-
-  Access and ID tokens already issued stay valid until they expire.
+  Sources:
+  [AdminDisableUser](https://docs.aws.amazon.com/cognito-user-identity-pools/latest/APIReference/API_AdminDisableUser.html),
+  [AdminUserGlobalSignOut](https://docs.aws.amazon.com/cognito-user-identity-pools/latest/APIReference/API_AdminUserGlobalSignOut.html).
+- **Email changes** need verification before they take effect
+  (`attributes_require_verification_before_update = ["email"]`), so the verified
+  recovery address is never replaced by an unverified one.
 - **Invitation email** is sent by Cognito's default sender, which has a low
   daily limit; that is enough for an administrator-managed pool.
 
