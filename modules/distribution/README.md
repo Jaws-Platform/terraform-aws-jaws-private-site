@@ -169,7 +169,7 @@ provider "aws" {
 
 module "distribution" {
   source  = "Jaws-Platform/jaws-private-site/aws//modules/distribution"
-  version = "0.2.0" # x-release-please-version
+  version = "0.3.0" # x-release-please-version
 
   bucket_name                 = "acme-internal"
   bucket_regional_domain_name = "acme-internal.s3.us-east-1.amazonaws.com"

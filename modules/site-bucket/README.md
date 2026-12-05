@@ -14,7 +14,7 @@ writers, typically the site's sync role. The module must be applied in
 ```hcl
 module "site_bucket" {
   source  = "Jaws-Platform/jaws-private-site/aws//modules/site-bucket"
-  version = "0.2.0" # x-release-please-version
+  version = "0.3.0" # x-release-please-version
 
   name_root = "acme"
   project   = "internal"
