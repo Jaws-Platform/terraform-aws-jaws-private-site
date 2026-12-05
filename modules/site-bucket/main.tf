@@ -137,7 +137,7 @@ locals {
 
   bucket_policy = {
     Version = "2012-10-17"
-    Statement = [
+    Statement = [for statement in [
       {
         Sid       = "DenyInsecureTransport"
         Effect    = "Deny"
@@ -170,13 +170,29 @@ locals {
       # Reads are fenced because the content is private. A request through
       # CloudFront carries aws:SourceArn, so the distributions pass; an IAM
       # principal's request carries none, and ArnNotEqualsIfExists is then true,
-      # so the deny applies unless the principal is an admin.
+      # so the deny applies unless the principal is an admin or, under prod/
+      # only when enabled, a publisher with its own IAM read grant.
       {
         Sid       = "DenyReadsToOthers"
         Effect    = "Deny"
         Principal = "*"
         Action    = ["s3:GetObject", "s3:GetObjectVersion"]
-        Resource  = "${local.bucket_arn}/*"
+        Resource  = var.publisher_reads_prod ? "${local.bucket_arn}/prod/*" : "${local.bucket_arn}/*"
+        Condition = {
+          ArnNotEquals = {
+            "aws:PrincipalArn" = var.publisher_reads_prod ? distinct(concat(var.admin_principal_arns, var.writer_principal_arns)) : var.admin_principal_arns
+          }
+          ArnNotEqualsIfExists = {
+            "aws:SourceArn" = var.reader_distribution_arns
+          }
+        }
+      },
+      {
+        Sid         = "DenyReadsOutsideProd"
+        Effect      = "Deny"
+        Principal   = "*"
+        Action      = ["s3:GetObject", "s3:GetObjectVersion"]
+        NotResource = ["${local.bucket_arn}/prod/*"]
         Condition = {
           ArnNotEquals = {
             "aws:PrincipalArn" = var.admin_principal_arns
@@ -222,7 +238,7 @@ locals {
           }
         }
       },
-    ]
+    ] : statement if statement.Sid != "DenyReadsOutsideProd" || var.publisher_reads_prod]
   }
 }
 

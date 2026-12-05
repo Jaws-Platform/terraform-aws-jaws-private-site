@@ -253,6 +253,34 @@ run "reads_are_fenced" {
   }
 }
 
+run "publisher_read_exception_is_limited_to_prod" {
+  command = plan
+
+  variables {
+    publisher_reads_prod = true
+  }
+
+  assert {
+    condition = anytrue([
+      for s in jsondecode(aws_s3_bucket_policy.this.policy).Statement :
+      try(s.Sid == "DenyReadsToOthers" && s.Effect == "Deny" && s.Resource == "arn:aws:s3:::acme-internal/prod/*"
+        && toset(s.Condition.ArnNotEquals["aws:PrincipalArn"]) == toset(concat(var.admin_principal_arns, var.writer_principal_arns))
+      && toset(s.Condition.ArnNotEqualsIfExists["aws:SourceArn"]) == toset(var.reader_distribution_arns), false)
+    ])
+    error_message = "the prod/ deny may exempt only the existing admins, writers and distributions"
+  }
+
+  assert {
+    condition = anytrue([
+      for s in jsondecode(aws_s3_bucket_policy.this.policy).Statement :
+      try(s.Sid == "DenyReadsOutsideProd" && s.Effect == "Deny" && toset(s.NotResource) == toset(["arn:aws:s3:::acme-internal/prod/*"])
+        && toset(s.Action) == toset(["s3:GetObject", "s3:GetObjectVersion"])
+      && toset(s.Condition.ArnNotEquals["aws:PrincipalArn"]) == toset(var.admin_principal_arns), false)
+    ])
+    error_message = "outside prod/ both read actions must remain denied to the publisher"
+  }
+}
+
 run "rejects_no_admins" {
   command = plan
 

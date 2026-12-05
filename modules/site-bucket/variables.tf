@@ -83,3 +83,10 @@ variable "reader_distribution_arns" {
     error_message = "every reader distribution must be an exact CloudFront distribution ARN without wildcards (e.g. `arn:aws:cloudfront::123456789012:distribution/E1234567890ABC`)."
   }
 }
+
+variable "publisher_reads_prod" {
+  description = "Permit the configured writers to read existing content under prod/ when their IAM policies allow it, for publishers that verify object bytes."
+  type        = bool
+  default     = false
+  nullable    = false
+}

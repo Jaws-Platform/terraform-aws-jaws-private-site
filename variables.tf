@@ -52,6 +52,13 @@ variable "writer_principal_arns" {
   type        = list(string)
 }
 
+variable "publisher_reads_prod" {
+  description = "Permit the configured writers to read existing content under prod/ when their IAM policies allow it, for publishers that verify object bytes."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "user_pool" {
   description = "The Cognito user pool the site signs in against, in `us-east-1`: the `user_pool_id`, `issuer` and `sign_in_domain` outputs of `user-pool`."
   type = object({
