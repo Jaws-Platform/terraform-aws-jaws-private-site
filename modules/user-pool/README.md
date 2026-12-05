@@ -117,7 +117,7 @@ provider "aws" {
 
 module "user_pool" {
   source  = "Jaws-Platform/jaws-private-site/aws//modules/user-pool"
-  version = "0.2.0" # x-release-please-version
+  version = "0.3.0" # x-release-please-version
 
   name        = "acme-platform"
   domain_name = "sign-in.example.com"

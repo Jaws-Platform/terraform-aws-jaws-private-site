@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/Jaws-Platform/terraform-aws-jaws-private-site/compare/v0.2.0...v0.3.0) (2026-12-05)
+
+
+### Features
+
+* **site-bucket:** permit scoped publisher reads ([#18](https://github.com/Jaws-Platform/terraform-aws-jaws-private-site/issues/18)) ([8692f15](https://github.com/Jaws-Platform/terraform-aws-jaws-private-site/commit/8692f15ff923d936eeccfb24e243e436b0517747))
+
 ## [0.2.0](https://github.com/Jaws-Platform/terraform-aws-jaws-private-site/compare/v0.1.0...v0.2.0) (2026-12-02)
 
 

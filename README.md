@@ -85,7 +85,7 @@ provider "aws" {
 
 module "user_pool" {
   source  = "Jaws-Platform/jaws-private-site/aws//modules/user-pool"
-  version = "0.2.0" # x-release-please-version
+  version = "0.3.0" # x-release-please-version
 
   name        = "acme-sign-in"
   domain_name = "sign-in.example.com"
@@ -97,7 +97,7 @@ module "user_pool" {
 
 module "private_site" {
   source  = "Jaws-Platform/jaws-private-site/aws"
-  version = "0.2.0" # x-release-please-version
+  version = "0.3.0" # x-release-please-version
 
   name_root   = "acme"
   project     = "internal"

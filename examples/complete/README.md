@@ -32,13 +32,13 @@ Outside this repository, the sources are the Registry's:
 ```hcl
 module "user_pool" {
   source  = "Jaws-Platform/jaws-private-site/aws//modules/user-pool"
-  version = "0.2.0" # x-release-please-version
+  version = "0.3.0" # x-release-please-version
   # ...
 }
 
 module "private_site" {
   source  = "Jaws-Platform/jaws-private-site/aws"
-  version = "0.2.0" # x-release-please-version
+  version = "0.3.0" # x-release-please-version
   # ...
 }
 ```
