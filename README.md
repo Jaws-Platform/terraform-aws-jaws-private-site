@@ -260,6 +260,7 @@ No resources.
 | zone\_id | Route 53 hosted zone ID that contains `domain_name`: the certificate's validation record and the site's alias records are created in it. | `string` | n/a | yes |
 | id\_token\_minutes | How long an ID token (and an access token) lasts, in minutes: 5 to 1440, and at most `refresh_token_hours` × 60. A user removed from the pool or the group keeps access until theirs expires. | `number` | `60` | no |
 | mirrors | Other private buckets whose granted folders the site serves, keyed by the mirror's project key (kebab-case). Each folder is a key prefix ending in `/`, for example `documents/formation/`, served at `/files/<key>/<folder>`. The same map feeds the distribution's routes and the sign-in function's configuration, so the two always agree. Each mirror's bucket must grant the distribution those folders: see the `mirror_readers` output. The rules for keys and folders are `distribution`'s, and each `<name_root>-<project>/files/<key>` must fit in 64 characters, the name of the mirror's origin access control. | <pre>map(object({<br/>    bucket_regional_domain_name = string<br/>    folders                     = list(string)<br/>  }))</pre> | `{}` | no |
+| publisher\_reads\_prod | Permit the configured writers to read existing content under prod/ when their IAM policies allow it, for publishers that verify object bytes. | `bool` | `false` | no |
 | refresh\_token\_hours | How long a refresh token lasts, in hours: 1 to 87600. The session cookies last 12 hours whatever this is. | `number` | `12` | no |
 
 ## Outputs

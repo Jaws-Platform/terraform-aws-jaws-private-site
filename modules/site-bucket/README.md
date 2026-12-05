@@ -167,6 +167,7 @@ No modules.
 | project | Project name in kebab-case. The bucket is named `<name_root>-<project>`. | `string` | n/a | yes |
 | reader\_distribution\_arns | ARNs of the CloudFront distributions that may read `prod/` (the site's distribution). Each looks like `arn:aws:cloudfront::<account id>:distribution/<id>`. | `list(string)` | n/a | yes |
 | writer\_principal\_arns | Principals that may write under `prod/`, typically the role the site's sync job assumes. Admins may write there too. Each is an exact IAM user or role ARN, with no wildcards or policy variables. | `list(string)` | n/a | yes |
+| publisher\_reads\_prod | Permit the configured writers to read existing content under prod/ when their IAM policies allow it, for publishers that verify object bytes. | `bool` | `false` | no |
 
 ## Outputs
 

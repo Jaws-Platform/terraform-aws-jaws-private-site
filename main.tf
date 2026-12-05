@@ -17,6 +17,7 @@ module "site_bucket" {
 
   admin_principal_arns     = var.admin_principal_arns
   writer_principal_arns    = var.writer_principal_arns
+  publisher_reads_prod     = var.publisher_reads_prod
   reader_distribution_arns = [module.distribution.distribution_arn]
 }
 
