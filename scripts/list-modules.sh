@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Lists every Terraform module in this repository: the root module, then each
+# Lists every OpenTofu module in this repository: the root module, then each
 # directory under modules/ that has a versions.tf (nested ones included).
 # Examples and test fixtures are not modules; scripts/check-module.sh checks
 # a module's examples together with it.

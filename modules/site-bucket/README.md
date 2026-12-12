@@ -1,6 +1,6 @@
 # site-bucket
 
-Part of [`Jaws-Platform/jaws-private-site/aws`](https://registry.terraform.io/modules/Jaws-Platform/jaws-private-site/aws/latest) · [Registry](https://registry.terraform.io/modules/Jaws-Platform/jaws-private-site/aws/latest/submodules/site-bucket) · [Source](https://github.com/Jaws-Platform/terraform-aws-jaws-private-site/tree/main/modules/site-bucket)
+Part of [`Jaws-Platform/jaws-private-site/aws`](https://registry.terraform.io/modules/Jaws-Platform/jaws-private-site/aws/latest) · [Terraform Registry](https://registry.terraform.io/modules/Jaws-Platform/jaws-private-site/aws/latest/submodules/site-bucket) · [Source](https://github.com/Jaws-Platform/terraform-aws-jaws-private-site/tree/main/modules/site-bucket)
 
 Creates the S3 bucket of a private site: `<name_root>-<project>`. The site is
 served through CloudFront behind a sign-in, and the bucket holds sensitive
@@ -11,9 +11,12 @@ writers, typically the site's sync role. The module must be applied in
 
 ## Usage
 
+Use this source once the [family version is indexed](https://registry.opentofu.org/v1/modules/jaws-platform/jaws-private-site/aws/versions).
+The basic example uses the local checkout.
+
 ```hcl
 module "site_bucket" {
-  source  = "Jaws-Platform/jaws-private-site/aws//modules/site-bucket"
+  source  = "registry.opentofu.org/jaws-platform/jaws-private-site/aws//modules/site-bucket"
   version = "0.3.1" # x-release-please-version
 
   name_root = "acme"

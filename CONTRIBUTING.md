@@ -1,13 +1,13 @@
 # Contributing
 
-`terraform-aws-jaws-private-site` is a versioned Terraform module library, published on the
-[Terraform Registry](https://registry.terraform.io/modules/Jaws-Platform/jaws-private-site/aws/latest)
-as `Jaws-Platform/jaws-private-site/aws`. It holds no state and deploys nothing: it only publishes
-modules. Coding agents should read [AGENTS.md](AGENTS.md).
+This repository contains one OpenTofu module family. The root and all four
+building blocks ship together. Existing Terraform consumers can keep the
+[Terraform Registry source](https://registry.terraform.io/modules/Jaws-Platform/jaws-private-site/aws/latest).
+Coding agents should read [AGENTS.md](AGENTS.md).
 
 ## Local development setup
 
-Requirements: Terraform `>= 1.11`, [tflint](https://github.com/terraform-linters/tflint),
+Use OpenTofu `1.13.11` (the CI version), [tflint](https://github.com/terraform-linters/tflint),
 [terraform-docs](https://terraform-docs.io), [shellcheck](https://www.shellcheck.net),
 Python 3, Node.js 24, [pre-commit](https://pre-commit.com) and the GitHub CLI
 (`gh`).
@@ -20,7 +20,7 @@ pre-commit install --hook-type commit-msg --hook-type pre-commit  # local hooks
 ```
 
 The `commit-msg` hook runs commitlint locally. The `pre-commit` hooks run
-`terraform fmt`, `terraform validate`, `tflint` and `terraform-docs`. They are
+`tofu fmt`, `tofu validate`, `tflint` and `terraform-docs`. They are
 conveniences only; **CI is the authoritative check**.
 
 Run the full CI suite locally before opening a pull request:
@@ -30,8 +30,8 @@ scripts/check.sh                   # everything
 scripts/check.sh modules/<name>    # one module and its examples
 ```
 
-No cloud credentials are needed. Tests use `terraform test` with mocked
-providers, and nothing in this repository ever runs `terraform apply`.
+No cloud credentials are needed. Tests use `tofu test` with mocked
+providers, and nothing in this repository ever runs `tofu apply`.
 
 ## Commits
 
@@ -85,8 +85,8 @@ CI runs these jobs on every pull request, and all of them are required on
 | `pr-title` | The title passes the same commitlint config as a commit, scope included |
 | `commitlint-rules` | `npm test`: unit tests for the local rules, the scopes table and the edge function's JavaScript, and the fixture messages |
 | `sign-in-function` | `node --test "modules/sign-in-function/function/*.test.mjs"`: the unit tests of the Lambda@Edge function's JavaScript |
-| `fmt` | `terraform fmt -check -recursive` |
-| `terraform` | Every module passed its `terraform (<module>)` job: `init -backend=false`, `validate`, `tflint`, `terraform test`, the terraform-docs diff, the tests of any script the module ships, and the module's examples |
+| `fmt` | `tofu fmt -check -recursive` |
+| `terraform` | Every module passed its `opentofu (<module>)` job with `init -backend=false`, `validate`, `tflint`, `tofu test`, the terraform-docs diff, the tests of any script the module ships, and the module's examples |
 
 The module list is discovered from the tree (`scripts/list-modules.sh`), so
 adding a module needs no workflow change.
@@ -103,7 +103,12 @@ Open issues from the forms: **Bug**, **Feature** or **Task**. Blank issues are o
   examples live in `examples/<name>/` at the root, where the registry lists
   them.
 - **Versions.** `required_version = ">= 1.11"`, and each provider pinned to a
-  compatible range in `versions.tf`.
+  compatible range in `versions.tf`. The root CI job checks the committed
+  provider lock read-only. Refresh it intentionally with
+  `tofu providers lock -platform=linux_amd64 -platform=darwin_arm64`.
+  Callers maintain their own provider locks. The mock suite targets OpenTofu.
+  Use computed values for mock defaults and omit Terraform's
+  `override_during`, which OpenTofu rejects.
 - **Providers.** Modules never configure a provider; the caller does.
 - **Inputs.** Every input has a `description` and a `type`, and a `validation`
   block wherever the value has a known shape. Error messages say what to
@@ -124,7 +129,7 @@ Open issues from the forms: **Bug**, **Feature** or **Task**. Blank issues are o
   `terraform-docs --config .terraform-docs.yml <module directory>`; CI fails
   if the committed reference differs. Links are absolute, because the registry
   does not resolve relative ones.
-- **Tests.** `terraform test` with mocked providers, in `tests/*.tftest.hcl`.
+- **Tests.** `tofu test` with mocked providers, in `tests/*.tftest.hcl`.
 
 ## Releases and versioning
 
@@ -142,16 +147,38 @@ Releases are managed by [Release Please](https://github.com/googleapis/release-p
   `main` only. CI runs on it like any other pull request.
 - **Merging the Release Please pull request is the deliberate, human-reviewed
   act that releases a version.** Nobody creates tags by hand.
-- The Terraform Registry picks up every tag and publishes it as
-  [`Jaws-Platform/jaws-private-site/aws`](https://registry.terraform.io/modules/Jaws-Platform/jaws-private-site/aws/latest).
-  Nothing in CI publishes.
 - Usage snippets in the READMEs and examples pin the current version on lines
   marked `# x-release-please-version`, which Release Please rewrites.
 
-Consumers pin a version:
+### Register a family once
+
+Check the [versions endpoint](https://registry.opentofu.org/v1/modules/jaws-platform/jaws-private-site/aws/versions)
+and [existing submissions](https://github.com/opentofu/registry/issues?q=jaws-private-site)
+first. For an unlisted family, submit `Jaws-Platform/terraform-aws-jaws-private-site`
+through the [Submit new Module form](https://github.com/opentofu/registry/issues/new?template=module.yml&labels=module%2Csubmission&title=Module%3A+).
+The registry creates the catalog PR. Each new submodule under `modules/`
+shares the listing and the release tag. Later releases need no new form.
+
+### Verify each release
+
+From the repository root with the reviewed tag fetched, run
+
+```sh
+python3 scripts/verify-registry.py "$VERSION" "$REVIEWED_COMMIT"
+```
+
+Supply the exact version without `v` and the independently reviewed full
+commit ID. The script checks the local tag, downloads each entry point in
+a fresh directory with `tofu get`, and checks its source, version, path and
+complete file digest, including dotfiles. Save the digest with the consumer
+pin. The provider lock covers providers only. Also test the
+[complete example](examples/complete/README.md) against the indexed release
+before updating a caller. Keep the previous pin if either check fails.
+
+Pin the same version on each module call.
 
 ```hcl
-source  = "Jaws-Platform/jaws-private-site/aws//modules/<name>"
+source  = "registry.opentofu.org/jaws-platform/jaws-private-site/aws//modules/<name>"
 version = "X.Y.Z"
 ```
 

@@ -27,8 +27,8 @@ human-facing version, with setup and release details, is
 
 ## Working in this repo
 
-- The repository root is a module (the one the Terraform Registry shows
-  first), and every building block lives in `modules/<name>/` with `main.tf`,
+- The repository root is the family registry entry point. Each building
+  block lives in `modules/<name>/` with `main.tf`,
   `variables.tf`, `outputs.tf`, `versions.tf`, `README.md`, `examples/basic/`
   and `tests/`. Whole-scenario examples live in `examples/<name>/` at the
   root, which is where the registry looks for them.
@@ -42,9 +42,9 @@ human-facing version, with setup and release details, is
   terraform-docs --config .terraform-docs.yml modules/<name>   # or `.` for the root
   ```
 
-- Tests use `terraform test` with mocked providers. CI has **no cloud
+- Tests use `tofu test` with mocked providers. CI has **no cloud
   credentials**; never write a test that needs them, and never run
-  `terraform apply`.
+  `tofu apply` or `terraform apply`.
 - Modules never configure a provider and never take a tag map: resources get
   `Component` (and `Name` where they have one) from the module, and every
   other tag from the caller's provider `default_tags`.

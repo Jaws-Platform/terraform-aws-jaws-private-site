@@ -1,6 +1,6 @@
 # sign-in-function
 
-Part of [`Jaws-Platform/jaws-private-site/aws`](https://registry.terraform.io/modules/Jaws-Platform/jaws-private-site/aws/latest) · [Registry](https://registry.terraform.io/modules/Jaws-Platform/jaws-private-site/aws/latest/submodules/sign-in-function) · [Source](https://github.com/Jaws-Platform/terraform-aws-jaws-private-site/tree/main/modules/sign-in-function)
+Part of [`Jaws-Platform/jaws-private-site/aws`](https://registry.terraform.io/modules/Jaws-Platform/jaws-private-site/aws/latest) · [Terraform Registry](https://registry.terraform.io/modules/Jaws-Platform/jaws-private-site/aws/latest/submodules/sign-in-function) · [Source](https://github.com/Jaws-Platform/terraform-aws-jaws-private-site/tree/main/modules/sign-in-function)
 
 One private site's sign-in check: the Lambda@Edge function that CloudFront runs
 on viewer request for every path of the site, the role it runs as, and the
@@ -181,13 +181,16 @@ replicated function", for its 10-minute delete timeout.
 
 ## Usage
 
+Use this source once the [family version is indexed](https://registry.opentofu.org/v1/modules/jaws-platform/jaws-private-site/aws/versions).
+The basic example uses the local checkout.
+
 ```hcl
 provider "aws" {
   region = "us-east-1" # the only supported region
 }
 
 module "sign_in_function" {
-  source  = "Jaws-Platform/jaws-private-site/aws//modules/sign-in-function"
+  source  = "registry.opentofu.org/jaws-platform/jaws-private-site/aws//modules/sign-in-function"
   version = "0.3.1" # x-release-please-version
 
   name           = "acme-internal-sign-in"

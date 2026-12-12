@@ -1,6 +1,6 @@
 # The root module composes site-bucket, sign-in-function and distribution.
 # Each submodule's own tests pin what it does with its inputs; these pin what
-# the root gives each one. terraform test can't read a nested module's
+# the root gives each one. tofu test can't read a nested module's
 # resources, only its outputs, so the wiring is read from the outputs that
 # show what each module was given:
 #   - site-bucket's `policy`: the bucket's readers, writers and admins;
@@ -12,8 +12,6 @@
 # mock_provider defaults: one bucket, one distribution, one function.
 
 mock_provider "aws" {
-  override_during = plan
-
   mock_data "aws_region" {
     defaults = {
       region = "us-east-1"
@@ -91,11 +89,8 @@ mock_provider "aws" {
 }
 
 mock_provider "archive" {
-  override_during = plan
-
   mock_data "archive_file" {
     defaults = {
-      output_path         = ".terraform/sign-in-function/acme-internal-sign-in.zip"
       output_base64sha256 = "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="
     }
   }

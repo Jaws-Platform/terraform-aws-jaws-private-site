@@ -15,7 +15,6 @@ permissions: {}
 env:
   TF_IN_AUTOMATION: "true"
   TF_INPUT: "0"
-  TERRAFORM_VERSION: "1.14.7"
   TFLINT_VERSION: "v0.59.1"
   TERRAFORM_DOCS_VERSION: "v0.24.0"
 
@@ -105,10 +104,9 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v7
-      - uses: hashicorp/setup-terraform@v4
-        with:
-          terraform_version: ${{ env.TERRAFORM_VERSION }}
-      - run: terraform fmt -check -recursive -diff
+      - name: Install OpenTofu
+        run: bash scripts/install-tofu-ci.sh
+      - run: tofu fmt -check -recursive -diff
 
   # The module list comes from the tree, so a new module is checked without
   # touching this file or the branch ruleset.
@@ -125,7 +123,7 @@ jobs:
         run: echo "modules=$(scripts/list-modules.sh --json)" >> "$GITHUB_OUTPUT"
 
   modules:
-    name: terraform (${{ matrix.name }})
+    name: opentofu (${{ matrix.name }})
     needs: discover
     runs-on: ubuntu-latest
     permissions:
@@ -136,10 +134,8 @@ jobs:
         include: ${{ fromJSON(needs.discover.outputs.modules) }}
     steps:
       - uses: actions/checkout@v7
-      - uses: hashicorp/setup-terraform@v4
-        with:
-          terraform_version: ${{ env.TERRAFORM_VERSION }}
-          terraform_wrapper: false
+      - name: Install OpenTofu
+        run: bash scripts/install-tofu-ci.sh
       - uses: terraform-linters/setup-tflint@v6
         with:
           tflint_version: ${{ env.TFLINT_VERSION }}
@@ -153,13 +149,14 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: tflint --init --config "$GITHUB_WORKSPACE/.tflint.hcl"
-      # init, validate, tflint, terraform test (mocked providers, no cloud
+      # init, validate, tflint, tofu test (mocked providers, no cloud
       # credentials), the terraform-docs diff, script tests, and the examples.
       - name: Check the module and its examples
         env:
           MODULE_PATH: ${{ matrix.path }}
         run: scripts/check-module.sh "$MODULE_PATH"
 
+  # Keep the existing required status name during migration.
   # The one required check for the matrix above: it fails unless every module
   # leg passed, and it always runs, so a skipped leg cannot pass as success.
   terraform:

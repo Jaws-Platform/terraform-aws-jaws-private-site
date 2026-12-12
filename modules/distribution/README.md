@@ -1,6 +1,6 @@
 # distribution
 
-Part of [`Jaws-Platform/jaws-private-site/aws`](https://registry.terraform.io/modules/Jaws-Platform/jaws-private-site/aws/latest) · [Registry](https://registry.terraform.io/modules/Jaws-Platform/jaws-private-site/aws/latest/submodules/distribution) · [Source](https://github.com/Jaws-Platform/terraform-aws-jaws-private-site/tree/main/modules/distribution)
+Part of [`Jaws-Platform/jaws-private-site/aws`](https://registry.terraform.io/modules/Jaws-Platform/jaws-private-site/aws/latest) · [Terraform Registry](https://registry.terraform.io/modules/Jaws-Platform/jaws-private-site/aws/latest/submodules/distribution) · [Source](https://github.com/Jaws-Platform/terraform-aws-jaws-private-site/tree/main/modules/distribution)
 
 Serves a private static site through CloudFront. A Lambda@Edge sign-in function
 checks every request on viewer request, and nothing from the site's bucket or a
@@ -162,13 +162,16 @@ on viewer request, before the cache.
 
 ## Usage
 
+Use this source once the [family version is indexed](https://registry.opentofu.org/v1/modules/jaws-platform/jaws-private-site/aws/versions).
+The basic example uses the local checkout.
+
 ```hcl
 provider "aws" {
   region = "us-east-1" # the only supported region
 }
 
 module "distribution" {
-  source  = "Jaws-Platform/jaws-private-site/aws//modules/distribution"
+  source  = "registry.opentofu.org/jaws-platform/jaws-private-site/aws//modules/distribution"
   version = "0.3.1" # x-release-please-version
 
   bucket_name                 = "acme-internal"

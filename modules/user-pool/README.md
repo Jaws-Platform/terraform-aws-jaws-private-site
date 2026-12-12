@@ -1,6 +1,6 @@
 # user-pool
 
-Part of [`Jaws-Platform/jaws-private-site/aws`](https://registry.terraform.io/modules/Jaws-Platform/jaws-private-site/aws/latest) · [Registry](https://registry.terraform.io/modules/Jaws-Platform/jaws-private-site/aws/latest/submodules/user-pool) · [Source](https://github.com/Jaws-Platform/terraform-aws-jaws-private-site/tree/main/modules/user-pool)
+Part of [`Jaws-Platform/jaws-private-site/aws`](https://registry.terraform.io/modules/Jaws-Platform/jaws-private-site/aws/latest) · [Terraform Registry](https://registry.terraform.io/modules/Jaws-Platform/jaws-private-site/aws/latest/submodules/user-pool) · [Source](https://github.com/Jaws-Platform/terraform-aws-jaws-private-site/tree/main/modules/user-pool)
 
 The platform-wide Cognito user pool that every private site signs in against:
 users are created by an administrator (no self sign-up), MFA is required, and
@@ -110,13 +110,16 @@ passkey with user verification may stand in for the authenticator app.
 
 ## Usage
 
+Use this source once the [family version is indexed](https://registry.opentofu.org/v1/modules/jaws-platform/jaws-private-site/aws/versions).
+The basic example uses the local checkout.
+
 ```hcl
 provider "aws" {
   region = "us-east-1" # the only supported region
 }
 
 module "user_pool" {
-  source  = "Jaws-Platform/jaws-private-site/aws//modules/user-pool"
+  source  = "registry.opentofu.org/jaws-platform/jaws-private-site/aws//modules/user-pool"
   version = "0.3.1" # x-release-please-version
 
   name        = "acme-platform"
