@@ -120,7 +120,7 @@ provider "aws" {
 
 module "user_pool" {
   source  = "registry.opentofu.org/jaws-platform/jaws-private-site/aws//modules/user-pool"
-  version = "0.3.1" # x-release-please-version
+  version = "0.3.2" # x-release-please-version
 
   name        = "acme-platform"
   domain_name = "sign-in.example.com"
