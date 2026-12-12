@@ -25,6 +25,9 @@ const REFRESH_COOKIE = "__Host-jaws-refresh";
 const SIGN_IN_COOKIE = "__Host-jaws-signin";
 const SESSION_SECONDS = 43200;
 const SIGN_IN_SECONDS = 600;
+// The first token exchange on a cold instance can exceed two seconds. Share
+// four seconds with the signing-key lookup, leaving one for local work.
+const CALLBACK_TIMEOUT_MS = 4000;
 
 const CALLBACK_PATH = "/_auth/callback";
 const SIGN_OUT_PATH = "/_auth/sign-out";
@@ -96,15 +99,15 @@ export function createHandler({ config, fetch, now, log }) {
 
   /**
    * Cognito's token endpoint: the parsed JSON of a 2xx answer, or null for any
-   * failure, a request that takes longer than FETCH_TIMEOUT_MS included.
+   * failure, including a timeout.
    */
-  async function tokenEndpoint(params) {
+  async function tokenEndpoint(params, signal = AbortSignal.timeout(FETCH_TIMEOUT_MS)) {
     try {
       const response = await fetch(tokenUrl, {
         method: "POST",
         headers: { "content-type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams(params).toString(),
-        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        signal,
       });
       if (!response.ok) return null;
       const body = await response.json();
@@ -151,17 +154,22 @@ export function createHandler({ config, fetch, now, log }) {
     const [, nonce, verifier] = signInCookie;
     if (!nonceMatches(state.n, nonce)) return failed("callback-bad-state");
 
+    const signal = AbortSignal.timeout(CALLBACK_TIMEOUT_MS);
     const tokens = await tokenEndpoint({
       grant_type: "authorization_code",
       client_id: config.clientId,
       code,
       redirect_uri: redirectUri,
       code_verifier: verifier,
-    });
+    }, signal);
     if (tokens === null || typeof tokens.id_token !== "string" || typeof tokens.refresh_token !== "string") {
-      return failed("callback-exchange-failed");
+      return failed(signal.aborted ? "callback-timeout" : "callback-exchange-failed");
     }
-    const checked = await inspectIdToken(tokens.id_token, verifyOptions);
+    const checked = await inspectIdToken(tokens.id_token, {
+      ...verifyOptions,
+      getKey: (kid) => getKey(kid, signal),
+    });
+    if (signal.aborted) return failed("callback-timeout");
     // Signed in, but not a member of this site's group: say so, rather than
     // send them round the sign-in again.
     if (checked?.status === "not-in-group") {

@@ -33,7 +33,7 @@ function's code is in
 - The package: a zip of the function's modules (`function/*.mjs` without the
   tests) and a rendered `config.json`.
 - The Lambda function, `name`: `index.handler` on `nodejs24.x`, `x86_64`,
-  128 MB and 5 seconds (Lambda@Edge's limits for viewer request). Every change
+  configured with 128 MB and a 5-second timeout. Every change
   to the package publishes a new version, and `qualified_arn` is the latest.
 
 Everything runs in `us-east-1`; the module has a precondition that fails the
@@ -41,6 +41,12 @@ plan in any other region. The role and the function are tagged
 `Component = "sign-in-function"` and `Name`. The app client, its branding and
 the inline policy take no tags. All other tags come from the caller's provider
 `default_tags`.
+
+The sign-in callback gives the code exchange and any signing-key lookup four
+seconds in total. A slow first exchange can use more than two seconds. If the
+deadline expires, the function logs `callback-timeout` and returns 400 without
+setting a session or retrying the code. Outside the callback, each request to
+Cognito still has a two-second timeout.
 
 ## No environment variables
 
