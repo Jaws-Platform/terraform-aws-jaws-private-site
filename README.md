@@ -63,7 +63,7 @@ once with `user-pool`, with a group for each site.
 
 The bucket and the distribution need each other without forming a cycle. The
 distribution takes the bucket's name and domain, and the bucket's policy takes
-the distribution's ARN. Terraform links a module's inputs and outputs one by
+the distribution's ARN. OpenTofu links a module's inputs and outputs one by
 one, so the bucket comes first, then the distribution, then the bucket's
 policy.
 
@@ -78,13 +78,26 @@ patterns built from the function's configured folders, and those built from
 
 ## Usage
 
+The OpenTofu Registry address below works once the exact release is
+[indexed](https://registry.opentofu.org/v1/modules/jaws-platform/jaws-private-site/aws/versions).
+Until then, run the [complete example](https://github.com/Jaws-Platform/terraform-aws-jaws-private-site/tree/main/examples/complete)
+from a reviewed checkout. Keep the existing
+`Jaws-Platform/jaws-private-site/aws` pins for Terraform callers. Terraform
+1.14.7 could not download a control module from the OpenTofu Registry.
+Run the registry examples below with OpenTofu.
+
+The root and all four submodules share one release. To call a building block
+directly, append `//modules/<name>` to the root source and use the same
+version. Keep existing module labels and instance keys when changing sources.
+CI uses OpenTofu 1.13.11. The caller chooses its providers and backend.
+
 ```hcl
 provider "aws" {
   region = "us-east-1" # the only supported region
 }
 
 module "user_pool" {
-  source  = "Jaws-Platform/jaws-private-site/aws//modules/user-pool"
+  source  = "registry.opentofu.org/jaws-platform/jaws-private-site/aws//modules/user-pool"
   version = "0.3.1" # x-release-please-version
 
   name        = "acme-sign-in"
@@ -96,7 +109,7 @@ module "user_pool" {
 }
 
 module "private_site" {
-  source  = "Jaws-Platform/jaws-private-site/aws"
+  source  = "registry.opentofu.org/jaws-platform/jaws-private-site/aws"
   version = "0.3.1" # x-release-please-version
 
   name_root   = "acme"
@@ -164,9 +177,9 @@ is the same, as a configuration that validates.
   on the distribution (`distribution_arn`). jaws-ci's `private-site/deploy`
   policy grants exactly these.
 - **Plan and apply in one job.** `archive_file` writes the function's zip when
-  Terraform reads it, to
+  OpenTofu reads it, to
   `.terraform/sign-in-function/<name_root>-<project>-sign-in.zip` under the
-  directory Terraform runs in (`path.root`, your configuration's directory, not
+  directory OpenTofu runs in (`path.root`, your configuration's directory, not
   this module's), and the apply uploads it from there. That is during
   plan whenever every input is known, so on every plan after the first (the
   first doesn't know the app client's ID yet). A plan saved by one CI job and

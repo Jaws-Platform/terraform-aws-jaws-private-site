@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs every check CI runs for one module directory, and for its examples:
 #
-#   terraform init -backend=false, terraform validate, tflint, terraform test,
+#   tofu init -backend=false, tofu validate, tflint, tofu test,
 #   the terraform-docs diff check, and the tests of any script the module
 #   ships (files/test_*.py, files/*.sh, tests/test-*.sh).
 #
@@ -17,20 +17,27 @@ dir="${1:?usage: scripts/check-module.sh <module directory>}"
 step() { printf '\n==> %s: %s\n' "$dir" "$1"; }
 
 lint() {
-  terraform init -backend=false -input=false > /dev/null
-  terraform validate
+  local args=(-backend=false -input=false)
+  if [[ "$PWD" == "$root" ]]; then
+    args+=(-lockfile=readonly)
+  fi
+  tofu init "${args[@]}" > /dev/null
+  tofu validate
   tflint --config "$root/.tflint.hcl" --format compact
+}
+
+test_plans() {
+  if compgen -G "tests/*.tftest.hcl" > /dev/null || compgen -G "*.tftest.hcl" > /dev/null; then
+    echo "==> $PWD: tofu test (mocked providers)"
+    tofu test
+  fi
 }
 
 cd "$root/$dir"
 
-step "terraform init, validate, tflint"
+step "tofu init, validate, tflint"
 lint
-
-if compgen -G "tests/*.tftest.hcl" > /dev/null || compgen -G "*.tftest.hcl" > /dev/null; then
-  step "terraform test (mocked providers)"
-  terraform test
-fi
+test_plans
 
 if [[ -f README.md ]] && grep -q 'BEGIN_TF_DOCS' README.md; then
   step "terraform-docs (the README matches the code)"
@@ -57,5 +64,9 @@ fi
 for example in examples/*/; do
   [[ -f "${example}main.tf" ]] || continue
   step "example ${example%/}"
-  (cd "$example" && lint)
+  (
+    cd "$example"
+    lint
+    test_plans
+  )
 done

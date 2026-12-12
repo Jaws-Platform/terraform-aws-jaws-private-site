@@ -1,6 +1,4 @@
 mock_provider "aws" {
-  override_during = plan
-
   mock_data "aws_region" {
     defaults = {
       region = "us-east-1"
@@ -35,8 +33,7 @@ mock_provider "aws" {
 }
 
 mock_provider "aws" {
-  alias           = "wrong_region"
-  override_during = plan
+  alias = "wrong_region"
 
   mock_data "aws_region" {
     defaults = {

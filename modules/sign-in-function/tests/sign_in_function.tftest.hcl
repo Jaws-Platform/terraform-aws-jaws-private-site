@@ -1,6 +1,4 @@
 mock_provider "aws" {
-  override_during = plan
-
   mock_data "aws_region" {
     defaults = {
       region = "us-east-1"
@@ -35,8 +33,7 @@ mock_provider "aws" {
 }
 
 mock_provider "aws" {
-  alias           = "wrong_region"
-  override_during = plan
+  alias = "wrong_region"
 
   mock_data "aws_region" {
     defaults = {
@@ -46,11 +43,8 @@ mock_provider "aws" {
 }
 
 mock_provider "archive" {
-  override_during = plan
-
   mock_data "archive_file" {
     defaults = {
-      output_path         = ".terraform/sign-in-function/acme-internal-sign-in.zip"
       output_base64sha256 = "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="
     }
   }
@@ -280,6 +274,11 @@ run "function_settings" {
 
 run "package_holds_the_sources_and_config" {
   command = plan
+
+  assert {
+    condition     = data.archive_file.package.output_path == "${path.root}/.terraform/sign-in-function/acme-internal-sign-in.zip"
+    error_message = "Build the ZIP under the caller's .terraform directory, outside the installed module."
+  }
 
   assert {
     condition     = data.archive_file.package.type == "zip"

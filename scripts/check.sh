@@ -6,7 +6,7 @@
 #   scripts/check.sh                     everything
 #   scripts/check.sh modules/<name> ...  only these modules
 #
-# Requires terraform, tflint, terraform-docs, shellcheck, python3 and node.
+# Requires tofu, tflint, terraform-docs, shellcheck, python3 and node.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -17,8 +17,8 @@ export TF_PLUGIN_CACHE_DIR="${TF_PLUGIN_CACHE_DIR:-$root/.terraform-plugin-cache
 mkdir -p "$TF_PLUGIN_CACHE_DIR"
 export TF_IN_AUTOMATION=true
 
-echo "==> terraform fmt"
-terraform fmt -check -recursive -diff
+echo "==> tofu fmt"
+tofu fmt -check -recursive -diff
 
 echo "==> tflint --init"
 tflint --init --config "$root/.tflint.hcl" > /dev/null

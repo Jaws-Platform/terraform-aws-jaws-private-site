@@ -4,6 +4,7 @@
 *.tfstate.*
 *.tfplan
 .terraform.lock.hcl
+!/.terraform.lock.hcl
 crash.log
 override.tf
 override.tf.json

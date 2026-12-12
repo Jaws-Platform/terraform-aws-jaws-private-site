@@ -20,24 +20,32 @@ placeholders. Before applying anything like it, read
 
 ## Running it
 
-`terraform init && terraform validate` needs nothing else, and is all this
-repository's checks run. `terraform init && terraform plan` needs AWS
-credentials for the target account, because the providers read the account,
-the region and CloudFront's managed policies.
+From this directory with OpenTofu 1.13.11, run
 
-## From the Registry
+```sh
+tofu init -backend=false -input=false
+tofu validate
+tofu test
+```
 
-Outside this repository, the sources are the Registry's:
+The test uses mocked providers and plans the pool and site together.
+A conventional `tofu plan` would query AWS and requires credentials.
+
+## From the OpenTofu Registry
+
+Once the [version is indexed](https://registry.opentofu.org/v1/modules/jaws-platform/jaws-private-site/aws/versions),
+replace the two relative sources in a fresh copy of this example and add
+both version pins. Repeat the commands above.
 
 ```hcl
 module "user_pool" {
-  source  = "Jaws-Platform/jaws-private-site/aws//modules/user-pool"
+  source  = "registry.opentofu.org/jaws-platform/jaws-private-site/aws//modules/user-pool"
   version = "0.3.1" # x-release-please-version
   # ...
 }
 
 module "private_site" {
-  source  = "Jaws-Platform/jaws-private-site/aws"
+  source  = "registry.opentofu.org/jaws-platform/jaws-private-site/aws"
   version = "0.3.1" # x-release-please-version
   # ...
 }

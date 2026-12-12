@@ -1,6 +1,4 @@
 mock_provider "aws" {
-  override_during = plan
-
   mock_data "aws_region" {
     defaults = {
       region = "us-east-1"
@@ -59,8 +57,7 @@ mock_provider "aws" {
 }
 
 mock_provider "aws" {
-  alias           = "wrong_region"
-  override_during = plan
+  alias = "wrong_region"
 
   mock_data "aws_region" {
     defaults = {
@@ -379,8 +376,7 @@ run "each_mirror_routes_to_its_own_bucket" {
   command = plan
 
   override_resource {
-    target          = aws_cloudfront_origin_access_control.mirror["archive"]
-    override_during = plan
+    target = aws_cloudfront_origin_access_control.mirror["archive"]
     values = {
       id = "E0ARCHIVE00000"
     }
