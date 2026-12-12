@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { createHandler } from "./handler.mjs";
 import { challengeFor } from "./pkce.mjs";
@@ -417,6 +418,29 @@ test("callback_signs_in", async () => {
   assert.equal(next.uri, "/docs/index.html");
 });
 
+test("a slow first code exchange still opens the requested page on the first callback", async () => {
+  const s = site();
+  const respond = s.respond;
+  s.respond = async (form, signal) => {
+    // The first fetch on a cold instance can take longer than two seconds.
+    await delay(2300, undefined, { signal });
+    return respond(form);
+  };
+  const start = assertSignInRedirect(await s.run({ uri: "/docs/", querystring: "a=1" }));
+  const response = await s.run({
+    uri: "/_auth/callback",
+    querystring: `code=${secret(randomUUID())}&state=${start.state}`,
+    cookies: [start.cookie],
+  });
+  assertGenerated(response, "302");
+  assert.equal(location(response), "/docs/?a=1");
+  assert.equal(s.tokenCalls().length, 1);
+  assert.equal(s.jwksCalls(), 1);
+  assert.equal(s.calls[0].signal, s.calls[1].signal, "the key lookup shares the exchange deadline");
+  const cookies = setCookies(response).map((cookie) => cookie.split(";")[0]);
+  assert.equal((await s.run({ uri: "/docs/", cookies })).uri, "/docs/index.html");
+});
+
 test("callback_rejects_a_state_mismatch", async () => {
   const s = site();
   const start = assertSignInRedirect(await s.run({ uri: "/docs/" }));
@@ -603,8 +627,7 @@ test("bounds_jwks_refetches", async () => {
 });
 
 test("a_hung_fetch_fails_closed", async (t) => {
-  // Every fetch gets AbortSignal.timeout(2000). Here the timeout fires at
-  // once, so a fetch that never answers is aborted without a 2-second wait.
+  // Fire each timeout on the next turn so a hung fetch fails promptly.
   const timeouts = [];
   t.mock.method(AbortSignal, "timeout", (ms) => {
     timeouts.push(ms);
@@ -624,7 +647,21 @@ test("a_hung_fetch_fails_closed", async (t) => {
   const start = assertSignInRedirect(await s.run({ uri: "/docs/" }));
   const code = secret(randomUUID());
   assertSignInFailed(await s.run({ uri: "/_auth/callback", querystring: `code=${code}&state=${start.state}`, cookies: [start.cookie] }));
-  assert.equal(s.logs.at(-1).outcome, "callback-exchange-failed");
+  assert.equal(s.logs.at(-1).outcome, "callback-timeout");
+  assert.equal(s.tokenCalls().length, 1, "never replay the code");
+
+  // A slow key lookup gets only the time left after the exchange.
+  const lookup = site();
+  lookup.serveJwks = hang;
+  const login = assertSignInRedirect(await lookup.run({ uri: "/" }));
+  assertSignInFailed(await lookup.run({
+    uri: "/_auth/callback",
+    querystring: `code=${secret(randomUUID())}&state=${login.state}`,
+    cookies: [login.cookie],
+  }));
+  assert.equal(lookup.logs.at(-1).outcome, "callback-timeout");
+  assert.equal(lookup.calls.length, 2);
+  assert.equal(lookup.calls[0].signal, lookup.calls[1].signal);
 
   // A refresh: the token endpoint hangs, and the browser is sent to sign in.
   assertSignInRedirect(await s.run({ uri: "/docs/", cookies: [session(s.token({ exp: NOW }), refreshToken())] }));
@@ -639,7 +676,7 @@ test("a_hung_fetch_fails_closed", async (t) => {
   const calls = [...s.calls, ...cold.calls];
   assert.equal(calls.length, 4);
   assert.ok(calls.every((call) => call.signal instanceof AbortSignal));
-  assert.deepEqual(timeouts, Array(calls.length).fill(2000));
+  assert.deepEqual(timeouts, [4000, 4000, 2000, 2000, 2000]);
 });
 
 test("fetches_the_jwks_once", async () => {

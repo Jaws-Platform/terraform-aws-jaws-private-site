@@ -7,10 +7,7 @@ import { createPublicKey, verify } from "node:crypto";
 
 const SEGMENT = /^[A-Za-z0-9_-]+$/;
 
-/**
- * How long any request to Cognito may take, in milliseconds. A viewer-request
- * function has 5 seconds, and the callback makes two requests in a row.
- */
+/** Default timeout outside the sign-in callback, which supplies its own deadline. */
 export const FETCH_TIMEOUT_MS = 2000;
 
 /** The least time between two JWKS fetches, in seconds, once the first has run. */
@@ -27,16 +24,16 @@ const REFETCH_SECONDS = 60;
  *
  * @param {{ url: string, fetch: typeof globalThis.fetch, now: () => number }} options
  *   `now` returns epoch seconds.
- * @returns {(kid: string) => Promise<import("node:crypto").KeyObject | null>}
+ * @returns {(kid: string, signal?: AbortSignal) => Promise<import("node:crypto").KeyObject | null>}
  */
 export function createKeyStore({ url, fetch, now }) {
   /** @type {Map<string, import("node:crypto").KeyObject> | null} */
   let keys = null;
   let lastLoad = -Infinity;
 
-  async function load() {
+  async function load(signal = AbortSignal.timeout(FETCH_TIMEOUT_MS)) {
     lastLoad = now();
-    const response = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+    const response = await fetch(url, { signal });
     if (!response.ok) throw new Error(`the JWKS request answered ${response.status}`);
     const body = await response.json();
     const loaded = new Map();
@@ -54,11 +51,11 @@ export function createKeyStore({ url, fetch, now }) {
     keys = loaded;
   }
 
-  return async function getKey(kid) {
-    if (keys === null) await load();
+  return async function getKey(kid, signal) {
+    if (keys === null) await load(signal);
     if (keys.has(kid)) return keys.get(kid);
     if (now() - lastLoad < REFETCH_SECONDS) return null;
-    await load();
+    await load(signal);
     return keys.get(kid) ?? null;
   };
 }
