@@ -191,7 +191,7 @@ provider "aws" {
 
 module "sign_in_function" {
   source  = "registry.opentofu.org/jaws-platform/jaws-private-site/aws//modules/sign-in-function"
-  version = "0.3.1" # x-release-please-version
+  version = "0.3.2" # x-release-please-version
 
   name           = "acme-internal-sign-in"
   user_pool_id   = "us-east-1_AbCdEfGhI"

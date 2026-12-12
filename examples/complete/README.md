@@ -40,13 +40,13 @@ both version pins. Repeat the commands above.
 ```hcl
 module "user_pool" {
   source  = "registry.opentofu.org/jaws-platform/jaws-private-site/aws//modules/user-pool"
-  version = "0.3.1" # x-release-please-version
+  version = "0.3.2" # x-release-please-version
   # ...
 }
 
 module "private_site" {
   source  = "registry.opentofu.org/jaws-platform/jaws-private-site/aws"
-  version = "0.3.1" # x-release-please-version
+  version = "0.3.2" # x-release-please-version
   # ...
 }
 ```

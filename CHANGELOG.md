@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.2](https://github.com/Jaws-Platform/terraform-aws-jaws-private-site/compare/v0.3.1...v0.3.2) (2026-12-12)
+
+
+### Bug Fixes
+
+* **repo:** support OpenTofu initialization and mocked plans ([#22](https://github.com/Jaws-Platform/terraform-aws-jaws-private-site/issues/22)) ([d09091c](https://github.com/Jaws-Platform/terraform-aws-jaws-private-site/commit/d09091cc1bc903bde4ee839c54cf6bec43962b64))
+
 ## [0.3.1](https://github.com/Jaws-Platform/terraform-aws-jaws-private-site/compare/v0.3.0...v0.3.1) (2026-12-12)
 
 
