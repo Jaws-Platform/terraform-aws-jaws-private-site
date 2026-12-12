@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/Jaws-Platform/terraform-aws-jaws-private-site/compare/v0.3.0...v0.3.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* **sign-in-function:** share the callback deadline across token exchange and key lookup ([#20](https://github.com/Jaws-Platform/terraform-aws-jaws-private-site/issues/20)) ([a5f2922](https://github.com/Jaws-Platform/terraform-aws-jaws-private-site/commit/a5f2922863e8eb8732eb9a7b2eeab7d47c842b9c))
+
 ## [0.3.0](https://github.com/Jaws-Platform/terraform-aws-jaws-private-site/compare/v0.2.0...v0.3.0) (2026-12-05)
 
 
